@@ -94,7 +94,7 @@ Chats with Claude, ChatGPT or Gemini in a browser or phone app are not covered. 
 ## 5. Principles
 
 1. **Useful within a minute.** Install, run `mako scan`, see your own alerts. No account, server, config or agent changes.
-2. **Local first.** Makowire makes no network connections in 0.1 or 0.2. No telemetry, no update check.
+2. **Local first.** Makowire makes no network connections in 0.1 or 0.2. No telemetry, no update check. (The part of Windows that draws the desktop app does: section 12.1.)
 3. **Read only until a person acts.** Never write to, lock or change another tool's files. Response actions affect running processes, never files.
 4. **Say what's missing.** Every source shows its health and gaps.
 5. **Few alerts, good alerts.** A rule that cries wolf gets fixed or removed.
@@ -555,6 +555,18 @@ Each release has one goal and must be useful alone. The order matters more than 
 | 4 | Suspend, Resume and Stop pass the same tests as in 0.1 |
 | 5 | An installer works on Windows, Linux and macOS |
 | 6 | Makowire itself makes no network connection |
+
+**So far (24 December 2026, Windows only).** The first version of the app is in `app/`. It shows alerts, all activity, each session's timeline with search and filters, and the sources. It can't act on a session, silence or save a report yet; it shows the command for that instead.
+
+| Test above | Result |
+|---|---|
+| 1 | Same alerts as `mako scan` on real logs: 8 of 8 for 7 days, 68 of 68 in all |
+| 2 | 100,000 events: opens in 0.5 s, half the steps while scrolling take under 18 ms, 95% under 22 ms, search takes 0.4 s |
+| 3 | Hostile text in every field of a log stayed text. Code added to the page, web requests, other pages and other commands were all refused |
+| 4, 5 | Not built yet. Linux and macOS not tried |
+| 6 | Makowire makes none, but WebView2 does: see below |
+
+**WebView2 contacts Microsoft.** On Windows its main process opened a connection to Microsoft within seconds, also with every address blocked for the pages. Microsoft says it always collects "required" diagnostic data and that apps [don't control this](https://learn.microsoft.com/microsoft-edge/webview2/concepts/data-privacy). The app says so on its own screen. The command line doesn't use WebView2.
 
 **To check when 0.2 starts:** Tauri uses the system's own web component (WebView2 on Windows). Test whether that component makes connections of its own, and say so in the docs if it does. Installers without a paid signing certificate may also trigger warnings on Windows and macOS.
 

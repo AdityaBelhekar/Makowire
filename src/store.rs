@@ -138,6 +138,12 @@ impl Alert {
         rules::rule(&self.rule)
     }
 
+    /// Shares one entry with others. Not if it came back after being silenced: then it
+    /// has something new to say.
+    pub fn grouped(&self) -> bool {
+        self.new.is_empty() && self.rule().is_some_and(|r| r.grouped)
+    }
+
     /// The IDs its silences have, if it is silenced.
     pub fn silences(&self) -> Vec<String> {
         let id = |cause: &String| silence_id(&self.rule, &self.root, cause);
@@ -184,6 +190,16 @@ pub struct Evidence {
     pub detail: String,
     pub file: Option<String>,
     pub line: Option<i64>,
+}
+
+/// One session in the desktop app's list.
+#[derive(Debug, Clone, Serialize)]
+pub struct SessionRow {
+    pub id: Option<String>,
+    pub source: String,
+    pub project: Option<String>,
+    pub last: Option<String>,
+    pub events: i64,
 }
 
 /// What Makowire knows about a source, for `mako sources`.
@@ -525,6 +541,86 @@ impl Store {
             events.push(serde_json::from_str(&row.get::<_, String>(1)?)?);
         }
         Ok((events, last))
+    }
+
+    /// Lets go of the file, so that it can be deleted. Nothing is stored after this.
+    pub fn close(&mut self) -> Result<()> {
+        self.db = Connection::open_in_memory()?;
+        Ok(())
+    }
+
+    /// All sessions, newest first.
+    pub fn sessions(&self) -> Result<Vec<SessionRow>> {
+        // With max(), SQLite takes the other columns from the row that has the maximum.
+        let mut query = self.db.prepare_cached(
+            "SELECT s.session, s.source, json_extract(e.json, '$.project.name'), s.last, s.events
+             FROM (SELECT session, source, max(time) AS last, count(*) AS events, max(n) AS n
+                   FROM events GROUP BY session) s JOIN events e ON e.n = s.n
+             ORDER BY s.last DESC, s.n DESC",
+        )?;
+        let rows = query.query_map([], |r| {
+            Ok(SessionRow {
+                id: r.get(0)?,
+                source: r.get(1)?,
+                project: r.get(2)?,
+                last: r.get(3)?,
+                events: r.get(4)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The number and kind of each event after number `after`, in the order they happened.
+    /// A tool call's kind is what the tool does, such as "shell". The numbers alone are
+    /// small enough to hold 100,000 of them; `event_at` has the rest.
+    pub fn timeline(
+        &self,
+        session: Option<&str>,
+        search: &str,
+        after: i64,
+    ) -> Result<Vec<(i64, String)>> {
+        let like = |c: char| {
+            if "\\%_".contains(c) {
+                format!("\\{c}")
+            } else {
+                c.into()
+            }
+        };
+        let search: String = search.chars().map(like).collect();
+        // ponytail: reads every event's text. Use SQLite's full-text index if it gets slow.
+        let mut query = self.db.prepare_cached(
+            "SELECT n, coalesce(json_extract(json, '$.tool.class'), kind) FROM events
+             WHERE n > ?1 AND (?2 IS NULL OR session = ?2) AND (?3 = '' OR
+                 json_extract(json, '$.text') LIKE '%' || ?3 || '%' ESCAPE '\\' OR
+                 json_extract(json, '$.target.value') LIKE '%' || ?3 || '%' ESCAPE '\\' OR
+                 json_extract(json, '$.tool.name') LIKE '%' || ?3 || '%' ESCAPE '\\')
+             ORDER BY time, n",
+        )?;
+        let rows = query.query_map((after, session, search), |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn event_at(&self, n: i64) -> Result<Option<serde_json::Value>> {
+        let mut query = self
+            .db
+            .prepare_cached("SELECT json FROM events WHERE n = ?1")?;
+        let json: Option<String> = query.query_row([n], |r| r.get(0)).optional()?;
+        Ok(json.map(|j| serde_json::from_str(&j)).transpose()?)
+    }
+
+    /// The number of an event, if it is still stored.
+    pub fn number(&self, id: &str) -> Result<Option<i64>> {
+        let mut query = self
+            .db
+            .prepare_cached("SELECT n FROM events WHERE id = ?1")?;
+        Ok(query.query_row([id], |r| r.get(0)).optional()?)
+    }
+
+    /// Changes when another connection or program changed the database.
+    pub fn version(&self) -> Result<i64> {
+        Ok(self
+            .db
+            .pragma_query_value(None, "data_version", |r| r.get(0))?)
     }
 
     /// The number of the newest event.

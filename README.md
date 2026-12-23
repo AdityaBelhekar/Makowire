@@ -112,6 +112,18 @@ Set `MAKOWIRE_DIR` to keep the database somewhere else.
 
 If the database is ever damaged, Makowire tells you and leaves the file alone. Rename it and scan again.
 
+## Desktop app (early)
+
+The next version has a window: alerts, a searchable timeline of every session, and what Makowire can and can't see. It uses the same rules and database as the command line. It is not finished: to suspend a session, silence an alert or save a report, use `mako`. Only tried on Windows so far.
+
+```
+cd app
+cargo run --release -- --demo    # made-up sessions
+cargo run --release              # your own
+```
+
+On Windows, the window is drawn by Microsoft's WebView2, which sends Microsoft diagnostic data about itself. [Apps can't switch that off](https://learn.microsoft.com/microsoft-edge/webview2/concepts/data-privacy). If you don't want it, use the command line.
+
 ## Status
 
 Version 0.1 is not released yet. All tests pass on Windows 11 and on Arch Linux (in WSL). macOS is supported by the code, but the tests have not run there yet. The log formats it reads are not documented by their makers and can change at any time. `mako sources` shows how many records it did not understand.

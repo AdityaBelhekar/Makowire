@@ -38,6 +38,22 @@ pub fn one_line(text: &str, max: usize) -> String {
     out
 }
 
+/// At most `max` characters of text that may have several lines.
+pub fn lines(text: &str, max: usize) -> String {
+    let safe = |c| {
+        if is_unsafe(c) && c != '\n' && c != '\t' {
+            '\u{FFFD}'
+        } else {
+            c
+        }
+    };
+    text.replace("\r\n", "\n")
+        .chars()
+        .take(max)
+        .map(safe)
+        .collect()
+}
+
 /// Escapes what JSON itself allows but a terminal could act on. In compact JSON
 /// such characters only occur inside strings, so the result is still valid.
 pub fn safe_json(json: &str) -> String {

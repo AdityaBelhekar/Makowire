@@ -1,0 +1,349 @@
+//! The desktop app. It reads and shows; it can't act on a session yet.
+//!
+//! The screens are web pages, and log text is not to be trusted. So they can only call the
+//! few functions here, all of which only read, and they insert log text as plain text.
+
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use makowire::process::{self, State as Running};
+use makowire::read::{GAPS, Progress, Seen, read_new};
+use makowire::report::describe;
+use makowire::respond;
+use makowire::rules::RULES;
+use makowire::sources::SourceKind;
+use makowire::store::{Result, Store, default_dir};
+use makowire::text::{lines, one_line};
+use serde_json::{Value, json};
+use std::path::Path;
+use std::sync::atomic::Ordering::Relaxed;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+use tauri::{Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder};
+
+/// What the reading thread last found.
+#[derive(Default)]
+struct Read {
+    rounds: u64,
+    found: Vec<SourceKind>,
+    failed: Vec<(SourceKind, String)>,
+    /// Why reading stopped.
+    problem: Option<String>,
+}
+
+struct App {
+    store: Mutex<Store>,
+    read: Arc<Mutex<Read>>,
+    progress: Arc<Progress>,
+}
+
+/// Also after a panic elsewhere: what is inside is still whole.
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+type Answer = std::result::Result<Value, String>;
+
+fn answer(result: Result<Value>) -> Answer {
+    result.map_err(|e| one_line(&e.to_string(), 300))
+}
+
+/// Small enough to ask every second: whether anything changed, and what is running.
+#[tauri::command(async)]
+fn pulse(app: State<App>) -> Answer {
+    answer((|| {
+        let mut running = vec![];
+        for s in respond::sessions(std::env::home_dir().as_deref())? {
+            let state = match &s.process {
+                Err(_) => "running",
+                Ok(p) if process::states(std::slice::from_ref(p))? == [Running::Frozen] => {
+                    "suspended"
+                }
+                Ok(_) => "running",
+            };
+            running.push(json!({ "id": s.id, "state": state }));
+        }
+        let read = lock(&app.read);
+        Ok(json!({
+            "version": lock(&app.store).version()?,
+            "rounds": read.rounds.min(1),
+            "done": app.progress.done.load(Relaxed),
+            "total": app.progress.total.load(Relaxed),
+            "problem": read.problem,
+            "running": running,
+        }))
+    })())
+}
+
+/// Alerts and sessions. `since` is as SQLite writes it, such as "-7 days".
+#[tauri::command(async)]
+fn overview(app: State<App>, since: Option<&str>) -> Answer {
+    answer((|| {
+        let store = lock(&app.store);
+        let from = since.map(|s| store.now(s)).transpose()?;
+        let all = store.alerts(from.as_deref(), None)?;
+        let mut alerts = vec![];
+        for a in all.iter().filter(|a| !a.silenced) {
+            let Some(rule) = a.rule() else { continue };
+            let mut events = vec![];
+            for e in &a.events {
+                events.push(json!({
+                    "n": store.number(&e.event)?,
+                    "time": store.local(e.time.as_deref().unwrap_or(""))?,
+                    "detail": one_line(&e.detail, 400),
+                }));
+            }
+            alerts.push(json!({
+                "id": a.id, "rule": a.rule, "severity": rule.severity.name().to_lowercase(),
+                "title": rule.title, "not_proven": rule.not_proven, "next_step": rule.next_step,
+                "grouped": a.grouped(), "count": a.count, "session": a.session,
+                "source": source_name(&a.source),
+                "project": one_line(a.project.as_deref().unwrap_or("Unknown project"), 60),
+                "last": store.local(a.last.as_deref().unwrap_or(""))?,
+                "new": a.new.iter().map(|c| one_line(c, 200)).collect::<Vec<_>>(),
+                "events": events,
+            }));
+        }
+        let mut sessions = vec![];
+        for s in store.sessions()? {
+            sessions.push(json!({
+                "id": s.id, "source": source_name(&s.source), "events": s.events,
+                "project": one_line(s.project.as_deref().unwrap_or("Unknown project"), 60),
+                "last": store.local(s.last.as_deref().unwrap_or(""))?,
+            }));
+        }
+        let silenced = all.iter().filter(|a| a.silenced).count();
+        Ok(json!({ "alerts": alerts, "silenced": silenced, "sessions": sessions }))
+    })())
+}
+
+fn source_name(id: &str) -> &'static str {
+    let kind = SourceKind::ALL.into_iter().find(|k| k.id() == id);
+    kind.map_or("Unknown tool", SourceKind::name)
+}
+
+/// The number and kind of every event that fits, without its text.
+#[tauri::command(async)]
+fn timeline(app: State<App>, session: Option<&str>, search: &str, after: i64) -> Answer {
+    answer((|| {
+        Ok(json!(lock(&app.store).timeline(session, search, after)?))
+    })())
+}
+
+/// One line each for the events with these numbers.
+#[tauri::command(async)]
+fn rows(app: State<App>, numbers: Vec<i64>) -> Answer {
+    answer((|| {
+        let store = lock(&app.store);
+        let mut rows = vec![];
+        for n in numbers.into_iter().take(500) {
+            let Some(e) = store.event_at(n)? else {
+                continue;
+            };
+            let (what, detail) = describe(&e);
+            rows.push(json!({
+                "n": n,
+                "time": store.local(e["time"].as_str().unwrap_or(""))?,
+                "what": one_line(&what, 40),
+                "detail": one_line(&detail, 300),
+                "project": one_line(e["project"]["name"].as_str().unwrap_or(""), 40),
+            }));
+        }
+        Ok(json!(rows))
+    })())
+}
+
+#[tauri::command(async)]
+fn event(app: State<App>, n: i64) -> Answer {
+    const MOST: usize = 20_000;
+    answer((|| {
+        let store = lock(&app.store);
+        let Some(e) = store.event_at(n)? else {
+            return Err("This event is no longer stored.".into());
+        };
+        let (what, _) = describe(&e);
+        let field = |v: &Value| v.as_str().map(|s| one_line(s, 400));
+        let text = e["text"].as_str();
+        let file = field(&e["source"]["file"]);
+        Ok(json!({
+            "what": one_line(&what, 60),
+            "text": text.map(|t| lines(t, MOST)),
+            "cut": text.is_some_and(|t| t.chars().nth(MOST).is_some()),
+            "facts": [
+                ["Time", store.local(e["time"].as_str().unwrap_or(""))?],
+                ["About", field(&e["target"]["value"])],
+                ["Folder", field(&e["cwd"])],
+                ["Permission mode", field(&e["permission"]["raw"])],
+                ["Sub-agent", field(&e["agent"]).filter(|a| a != "main")],
+                ["Secrets removed", e["redacted"].as_u64().filter(|n| *n > 0).map(|n| n.to_string())],
+                ["Log file", file.map(|f| format!("{f}, line {}", e["source"]["line"]))],
+            ],
+        }))
+    })())
+}
+
+#[tauri::command(async)]
+fn sources(app: State<App>) -> Answer {
+    answer((|| {
+        let read = lock(&app.read);
+        let store = lock(&app.store);
+        let mut all = vec![];
+        for kind in SourceKind::ALL {
+            let h = store.health(kind)?;
+            let failed = read.failed.iter().filter(|(k, _)| *k == kind);
+            let failed: Vec<_> = failed.map(|(_, f)| one_line(f, 300)).collect();
+            all.push(json!({
+                "name": kind.name(), "found": read.found.contains(&kind), "failed": failed,
+                "facts": [
+                    ["Last event", store.local(h.last_event.as_deref().unwrap_or(""))?],
+                    ["Sessions", h.sessions.to_string()],
+                    ["Events", h.events.to_string()],
+                    ["Records not understood", h.stats.not_understood().to_string()],
+                    ["Log files that could not be read", failed.len().to_string()],
+                    ["Log files changed after reading", h.files_changed.to_string()],
+                    ["Log files since deleted", h.files_gone.to_string()],
+                    ["Sessions without a known permission mode",
+                     h.sessions_without_permission.to_string()],
+                ],
+            }));
+        }
+        let rules: Vec<_> = RULES.iter().map(|r| r.title).collect();
+        let stored = one_line(&store.path.display().to_string(), 400);
+        Ok(
+            json!({ "sources": all, "gaps": GAPS, "rules": rules, "stored": stored, "windows": cfg!(windows) }),
+        )
+    })())
+}
+
+/// Makes every address unknown to Windows' web component, so that no page can reach one. The
+/// screens are part of the app and need none. Microsoft's own diagnostic data still gets out:
+/// apps can't switch that off. The first line is what Tauri sets by default.
+#[cfg(windows)]
+const NO_ADDRESSES: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
+    --host-resolver-rules=\"MAP * ~NOTFOUND\"";
+
+/// Reads new log lines every second, until the app closes.
+fn keep_reading(dir: &Path, read: &Mutex<Read>, progress: &Progress) -> Result<()> {
+    let mut store = Store::open(dir)?;
+    let mut seen = Seen::new();
+    for round in 0.. {
+        let (found, failed) = read_new(&mut store, &mut seen, progress);
+        if round % 3600 == 0 {
+            store.expire()?;
+        }
+        let mut read = lock(read);
+        (read.found, read.failed) = (found, failed);
+        read.rounds += 1;
+        drop(read);
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    Ok(())
+}
+
+fn run() -> Result<()> {
+    // `--demo` shows the same made-up sessions as `mako demo`, and reads nothing else.
+    let demo = std::env::args().any(|a| a == "--demo");
+    let temporary = std::env::temp_dir().join(format!("makowire-app-demo-{}", std::process::id()));
+    let (read, progress) = (
+        Arc::new(Mutex::new(Read::default())),
+        Arc::new(Progress::default()),
+    );
+    let store = if demo {
+        std::fs::create_dir(&temporary)?;
+        *lock(&read) = Read {
+            rounds: 1,
+            found: SourceKind::ALL.to_vec(),
+            ..Default::default()
+        };
+        makowire::demo::store(&temporary)?
+    } else {
+        let dir = default_dir()?;
+        let store = Store::open(&dir)?;
+        let (read, progress) = (read.clone(), progress.clone());
+        std::thread::spawn(move || {
+            if let Err(e) = keep_reading(&dir, &read, &progress) {
+                lock(&read).problem = Some(one_line(&e.to_string(), 300));
+            }
+        });
+        store
+    };
+    let title = if demo {
+        "Makowire (made-up example)"
+    } else {
+        "Makowire"
+    };
+    let result = tauri::Builder::default()
+        .manage(App {
+            store: Mutex::new(store),
+            read,
+            progress,
+        })
+        .invoke_handler(tauri::generate_handler![
+            pulse, overview, timeline, rows, event, sources
+        ])
+        .setup(move |app| {
+            let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::default());
+            #[cfg(windows)]
+            let window = window.additional_browser_args(NO_ADDRESSES);
+            window
+                .title(title)
+                .inner_size(1240.0, 800.0)
+                .min_inner_size(760.0, 480.0)
+                // Leaves nothing from the logs in the web component's own folder.
+                .incognito(true)
+                // Nothing in a log can lead the window to another page.
+                .on_navigation(|url| {
+                    url.scheme() == "tauri" || url.host_str() == Some("tauri.localhost")
+                })
+                .build()?;
+            Ok(())
+        })
+        .build(tauri::generate_context!())?
+        .run_return(|app, event| {
+            if let RunEvent::Exit = event {
+                let _ = lock(&app.state::<App>().store).close();
+            }
+        });
+    if demo {
+        let _ = std::fs::remove_dir_all(&temporary);
+    }
+    match result {
+        0 => Ok(()),
+        code => Err(format!("the window ended with code {code}").into()),
+    }
+}
+
+fn main() {
+    if let Err(e) = run() {
+        // ponytail: without a console nobody sees this. Show a system message box once
+        // the app has dialogs, which suspend needs too.
+        eprintln!("makowire-app: {e}");
+        std::process::exit(2);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// Log text in these would run as code or become part of the page.
+    #[test]
+    fn screens_never_treat_text_as_html() {
+        let ui = concat!(
+            include_str!("../ui/app.js"),
+            include_str!("../ui/index.html")
+        );
+        for bad in [
+            "innerHTML",
+            "outerHTML",
+            "insertAdjacentHTML",
+            "document.write",
+            "DOMParser",
+            "createContextualFragment",
+            "srcdoc",
+            "eval(",
+            "new Function",
+            "http://",
+            "https://",
+        ] {
+            assert!(!ui.contains(bad), "{bad}");
+        }
+    }
+}

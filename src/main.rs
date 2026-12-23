@@ -1,6 +1,7 @@
 use clap::{Parser, Subcommand};
 use makowire::feedback::{self, Answer, Feedback};
 use makowire::process::{self, Proc, State};
+use makowire::read::{self, GAPS, Progress, Seen};
 use makowire::redact::redact_event;
 use makowire::report::{Report, describe};
 use makowire::respond::{self, Session};
@@ -14,9 +15,9 @@ use std::fs;
 use std::io::{self, BufWriter, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::mpsc::{RecvTimeoutError, channel};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 /// Shows what AI tools and agents did on this computer, and flags what looks wrong.
 #[derive(Parser)]
@@ -231,7 +232,7 @@ fn recent() -> Result<u8> {
         tally(&alerts),
         all - alerts.len()
     )?;
-    let (habit, single): (Vec<_>, Vec<_>) = alerts.iter().partition(|a| in_group(a));
+    let (habit, single): (Vec<_>, Vec<_>) = alerts.iter().partition(|a| a.grouped());
     for a in single.iter().take(5) {
         let Some(rule) = a.rule() else { continue };
         let project = one_line(a.project.as_deref().unwrap_or("(unknown)"), 14);
@@ -280,12 +281,6 @@ fn recent() -> Result<u8> {
     writeln!(out)?;
     out.flush()?;
     Ok(if failed.is_empty() { 0 } else { 2 })
-}
-
-/// Shares one entry with others. Not if it came back after being silenced: then it has
-/// something new to say.
-fn in_group(a: &Alert) -> bool {
-    a.new.is_empty() && a.rule().is_some_and(|r| r.grouped)
 }
 
 fn mark(severity: Severity) -> &'static str {
@@ -688,26 +683,9 @@ fn catch_up() -> Result<Caught> {
     })
 }
 
-/// Size and time of each file when it was last read, so `watch` can skip the rest.
-type Seen = HashMap<PathBuf, (u64, SystemTime)>;
-
+/// Reads what is new, and says how far it is if that takes a while.
 fn read_new(store: &mut Store, seen: &mut Seen) -> (Vec<SourceKind>, Vec<(SourceKind, String)>) {
-    let home = std::env::home_dir();
-    let (mut files, mut found, mut failed) = (vec![], vec![], vec![]);
-    for kind in SourceKind::ALL {
-        match kind.files(home.as_deref()) {
-            Ok(more) => {
-                found.push(kind);
-                files.extend(more.into_iter().map(|f| (kind, f)));
-            }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(e) => {
-                found.push(kind);
-                failed.push((kind, format!("{} logs: {e}", kind.name())));
-            }
-        }
-    }
-    let (total, done) = (files.len(), &AtomicUsize::new(0));
+    let progress = &Progress::default();
     let (stop, stopped) = channel::<()>();
     std::thread::scope(|threads| {
         // A thread of its own, because a single file can take long too.
@@ -715,29 +693,15 @@ fn read_new(store: &mut Store, seen: &mut Seen) -> (Vec<SourceKind>, Vec<(Source
             let mut wait = 1;
             while stopped.recv_timeout(Duration::from_secs(wait)) == Err(RecvTimeoutError::Timeout)
             {
-                eprintln!("Reading logs: {} of {total} files done", done.load(Relaxed));
+                let (done, total) = (progress.done.load(Relaxed), progress.total.load(Relaxed));
+                eprintln!("Reading logs: {done} of {total} files done");
                 wait = 5;
             }
         });
-        // Dropping it stops the thread, also if something below panics.
+        // Dropping it stops the thread, also if reading panics.
         let _stop = stop;
-        for (kind, path) in files {
-            // Taken before reading, so what is written meanwhile is noticed next time.
-            let stamp = fs::metadata(&path).and_then(|m| Ok((m.len(), m.modified()?)));
-            if stamp.as_ref().is_ok_and(|s| seen.get(&path) == Some(s)) {
-                continue;
-            }
-            match (store.import(kind, &path, home.as_deref()), stamp) {
-                (Ok(()), Ok(stamp)) => {
-                    seen.insert(path, stamp);
-                }
-                (Ok(()), Err(_)) => {}
-                (Err(e), _) => failed.push((kind, format!("{}: {e}", path.display()))),
-            }
-            done.fetch_add(1, Relaxed);
-        }
-    });
-    (found, failed)
+        read::read_new(store, seen, progress)
+    })
 }
 
 /// Prints alerts as they happen. Only ends when it is stopped.
@@ -1033,7 +997,7 @@ fn feedback() -> Result<u8> {
             alerts: mine.len(),
             ..Default::default()
         };
-        let (habit, single): (Vec<_>, Vec<_>) = mine.into_iter().partition(|a| in_group(a));
+        let (habit, single): (Vec<_>, Vec<_>) = mine.into_iter().partition(|a| a.grouped());
         // Five say enough about a rule, and nobody answers fifty.
         for a in single.into_iter().take(5) {
             if go_on {
@@ -1232,7 +1196,7 @@ fn show(caught: Caught, since: Since, project: Option<&str>, json: bool) -> Resu
         writeln!(out, "Checked {}, {range}.", names.join(" and "))?;
     }
     writeln!(out)?;
-    let (habit, single): (Vec<_>, Vec<_>) = alerts.iter().partition(|a| in_group(a));
+    let (habit, single): (Vec<_>, Vec<_>) = alerts.iter().partition(|a| a.grouped());
     for a in single {
         print_alert(&mut out, &store, a, &running)?;
     }
@@ -1289,12 +1253,6 @@ fn source_name(id: &str) -> &'static str {
 }
 
 /// Catches up with the logs, then says what can and can't be seen.
-const GAPS: [&str; 3] = [
-    "Logs deleted before Makowire read them. It only reads while running.",
-    "Actions a tool never wrote to its log, or that someone removed from it.",
-    "Chats in a browser or phone app, and work in cloud sessions.",
-];
-
 fn sources(json: bool) -> Result<u8> {
     let Caught {
         store,

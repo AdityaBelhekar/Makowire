@@ -1,0 +1,19 @@
+# Separate from the command line, which should not need the many libraries of a window.
+[package]
+name = "makowire-app"
+version = "0.2.0-dev"
+edition = "2024"
+license = "Apache-2.0"
+description = "Makowire's desktop app"
+publish = false
+
+[dependencies]
+makowire = { path = ".." }
+serde_json = "1.0.157"
+tauri = "2.13.1"
+
+[build-dependencies]
+tauri-build = "2.8.1"
+
+[profile.release]
+strip = true

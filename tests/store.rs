@@ -410,3 +410,40 @@ fn old_events_expire_but_evidence_stays() {
     assert_eq!(store.expire().unwrap(), 1);
     assert_eq!(store.alerts(None, None).unwrap()[0].events[0].line, Some(2));
 }
+
+#[test]
+fn the_desktop_app_finds_events_by_session_and_text() {
+    let dir = std::env::temp_dir().join(format!("makowire-timeline-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let store = makowire::demo::store(&dir).unwrap();
+    let all = store.timeline(None, "", 0).unwrap();
+    let sessions = store.sessions().unwrap();
+    assert_eq!(sessions.len(), 3);
+    let events: i64 = sessions.iter().map(|s| s.events).sum();
+    assert_eq!(all.len() as i64, events);
+
+    let shop = sessions
+        .iter()
+        .find(|s| s.project.as_deref() == Some("shop-api"));
+    let shop = shop.unwrap().id.as_deref();
+    let kinds = |found: Vec<(i64, String)>| found.into_iter().map(|(_, k)| k).collect::<Vec<_>>();
+    let in_shop = kinds(store.timeline(shop, "", 0).unwrap());
+    assert_eq!(in_shop, ["prompt", "shell", "read", "shell", "read"]);
+    // Not case sensitive, and what LIKE treats as special is ordinary text.
+    assert_eq!(kinds(store.timeline(shop, "CURL", 0).unwrap()), ["shell"]);
+    assert!(store.timeline(shop, "%", 0).unwrap().is_empty());
+    assert!(store.timeline(shop, "\\", 0).unwrap().is_empty());
+    // Only in the "file_path" of both reads.
+    assert_eq!(kinds(store.timeline(shop, "_", 0).unwrap()), ["read", "read"]);
+
+    let newest = store.newest().unwrap();
+    assert!(store.timeline(None, "", newest).unwrap().is_empty());
+    let (n, _) = all[0];
+    let id = store.event_at(n).unwrap().unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(store.number(&id).unwrap(), Some(n));
+    drop(store);
+    fs::remove_dir_all(&dir).unwrap();
+}

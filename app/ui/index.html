@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Makowire</title>
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<nav aria-label="Main">
+  <h1>Makowire</h1>
+  <div id="places"></div>
+  <h2 id="sessions-title">Sessions</h2>
+  <div id="sessions" role="group" aria-labelledby="sessions-title"></div>
+</nav>
+<main>
+  <p id="notice" role="status" hidden></p>
+  <section id="alerts" aria-label="Alerts">
+    <div class="list">
+      <header>
+        <h2>Alerts</h2>
+        <label>Show <select id="since"><option value="-7 days">the last 7 days</option><option value="-30 days">the last 30 days</option><option value="">everything</option></select></label>
+      </header>
+      <div id="alert-list"></div>
+      <p id="silenced" class="quiet"></p>
+    </div>
+    <article id="alert" aria-label="The chosen alert"></article>
+  </section>
+  <section id="activity" aria-label="Activity" hidden>
+    <header>
+      <h2 id="activity-title"></h2>
+      <p id="activity-about" class="quiet"></p>
+      <input id="search" type="search" placeholder="Search commands, files and text" aria-label="Search" spellcheck="false">
+      <div id="kinds" role="group" aria-label="Kinds to show"></div>
+    </header>
+    <div id="line">
+      <div id="scroll" role="listbox" tabindex="0" aria-label="Events, oldest first"><div id="space"></div></div>
+      <canvas id="wire" aria-hidden="true"></canvas>
+      <p id="nothing" hidden></p>
+    </div>
+    <article id="event" aria-label="The chosen event" hidden></article>
+  </section>
+  <section id="sources" aria-label="What it sees" hidden></section>
+</main>
+</body>
+</html>
