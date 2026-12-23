@@ -772,3 +772,25 @@ fn a_damaged_database_says_what_to_do_and_can_be_replaced() {
         assert_eq!(t.run(&scan), before);
     }
 }
+
+/// A locked folder can only be made without administrator rights on Linux and macOS.
+#[cfg(unix)]
+#[test]
+fn one_locked_folder_does_not_hide_the_others() {
+    use std::os::unix::fs::PermissionsExt;
+    let t = Temp::new("locked");
+    fs::create_dir_all(t.log().parent().unwrap()).unwrap();
+    fs::write(t.log(), shell(1, "rm -rf /")).unwrap();
+    let locked = t.0.join("claude/projects/locked");
+    fs::create_dir(&locked).unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+    let (code, text) = t.run(&["scan", "--since", "all"]);
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(text.contains("MW-002"), "{text}");
+    // Root may open everything.
+    if !text.contains("Could not read") {
+        assert_eq!(code, 1, "{text}");
+        return;
+    }
+    assert!(code == 2 && text.contains("locked"), "{text}");
+}

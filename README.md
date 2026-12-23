@@ -97,7 +97,7 @@ It is written in Rust and stores its data in SQLite.
 
 Also:
 
-- A program running under your account can change the logs, Makowire's database, or fake a terminal.
+- A program running under your account can change the logs, Makowire's database, or fake a terminal. It can also fake a session, so check the program names before you confirm `suspend` or `stop`. Makowire warns if they look wrong.
 - Codex sessions can't be suspended, because Codex doesn't record which process they use.
 - Suspending can't take back what was already sent or deleted. A session may lose its connection during a long pause.
 

@@ -315,6 +315,12 @@ fn walk(top: &Path, wanted: impl Fn(&str) -> bool) -> io::Result<Vec<PathBuf>> {
         let entries = match std::fs::read_dir(&folder) {
             // Deleted while we were looking. A missing top folder is for the caller.
             Err(e) if e.kind() == io::ErrorKind::NotFound && folder != top => continue,
+            // One locked folder must not hide all others. It is listed like a file, so
+            // that reading it fails and the user hears about it.
+            Err(_) if folder != top => {
+                found.push(folder);
+                continue;
+            }
             other => other?,
         };
         for entry in entries {
@@ -329,6 +335,15 @@ fn walk(top: &Path, wanted: impl Fn(&str) -> bool) -> io::Result<Vec<PathBuf>> {
     }
     found.sort();
     Ok(found)
+}
+
+/// When something happened. A time that can't be right counts as missing: alerts without
+/// a time are always shown, while one from 1970 would drop out of "the last 7 days".
+fn time_of(r: &Value) -> Option<String> {
+    let time = str_of(r, "timestamp")?;
+    let year: u16 = time.get(..4)?.parse().ok()?;
+    // Neither tool existed before.
+    (year >= 2021 && time[4..].starts_with('-')).then_some(time)
 }
 
 /// A log from the start, unpacked if needed.

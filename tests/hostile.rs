@@ -94,6 +94,38 @@ fn damaged_logs_do_not_crash_it() {
 }
 
 #[test]
+fn an_impossible_time_does_not_hide_an_event() {
+    for (time, kept) in [
+        ("2026-12-24T00:00:00Z", true),
+        ("1970-01-01T00:00:00Z", false),
+        ("0000", false),
+        ("", false),
+        ("\u{e9}\u{e9}\u{e9}", false),
+        ("20261224T000000Z", false),
+    ] {
+        for (kind, name) in [
+            (SourceKind::ClaudeCode, "assistant"),
+            (SourceKind::Codex, "response_item"),
+        ] {
+            let log = String::from_utf8(with_command(kind, "rm -rf /")).unwrap();
+            let mut r: serde_json::Value = serde_json::from_str(&log).unwrap();
+            assert_eq!(r["type"], name);
+            r["timestamp"] = time.into();
+            let mut seen = vec![];
+            let log = format!("{r}\n");
+            let at = &mut Position::default();
+            read(kind, log.as_bytes(), "x", None, at, |e| {
+                seen.push(e.time);
+                Ok(())
+            })
+            .unwrap();
+            assert!(!seen.is_empty());
+            assert!(seen.iter().all(|t| t.is_some() == kept), "{time}: {seen:?}");
+        }
+    }
+}
+
+#[test]
 fn strange_commands_do_not_crash_it() {
     const PARTS: &[&str] = &[
         "$(",

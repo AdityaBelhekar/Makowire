@@ -399,6 +399,17 @@ Every rule ships with an attack sample, a safe sample, a plain explanation, what
 | MW-004 | 53 | One habit | Already one entry |
 | MW-005 | 1 | 1 | None |
 
+**Attack round, 24 December 2026.** The builder attacked Makowire with made-up logs. Nobody independent has done this yet.
+
+| Attack | Before | After |
+|---|---|---|
+| 52 kinds of made-up secrets in commands | 10 removed | 50 removed. A name disguised with invisible or look-alike characters still gets through |
+| A known kind of secret in each of 451 places in a log, in two ways | None stored or shown | Same |
+| A dangerous command dated 1970 | Missing from the normal scan | Shown |
+| One folder that can't be opened | No Claude Code log was read | Reported, and all others are read |
+| A faked session that names another program | Shown like any other | Warning before the confirmation |
+| 66 libraries, against the OSV list of known vulnerabilities | None listed | Same |
+
 That leaves 9 separate alerts, 7 of them worth seeing, and 3 shared entries. Deleted folders stay below the bar of one in two, on only two alerts. They were kept because a wrongly deleted folder is serious. MW-001 with data sent has never fired on real logs, so nothing is known about its false alarms.
 
 ### Later rules

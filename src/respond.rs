@@ -109,6 +109,15 @@ fn matches(v: &Value, p: &Proc) -> Result<(), &'static str> {
     }
 }
 
+/// Whether a process has a name that Claude Code runs under. Any program can fake a
+/// session file, so the person should hear about it if this one doesn't.
+pub fn is_claude(p: &Proc) -> bool {
+    let name = p.name.trim_end_matches(".exe");
+    // Linux can show the name of the file, which is a version such as 2.1.355.
+    let version = |c: char| c.is_ascii_digit() || c == '.';
+    ["claude", "node", "bun"].contains(&name) || !name.is_empty() && name.chars().all(version)
+}
+
 /// What an action did. `failed` says why, for each process it didn't work on.
 #[derive(Debug, Default)]
 pub struct Report {

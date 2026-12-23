@@ -87,7 +87,7 @@ pub(super) fn record(
     };
     Some(Record {
         id: str_of(r, "uuid"),
-        time: str_of(r, "timestamp"),
+        time: time_of(r),
         session: str_of(r, "sessionId"),
         agent: str_of(r, "agentId"),
         version: str_of(r, "version"),

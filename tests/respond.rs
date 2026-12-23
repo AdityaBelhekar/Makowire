@@ -1,7 +1,7 @@
 //! Suspend, resume and stop, on harmless programs that these tests start themselves.
 
 use makowire::process::{self, Act, Proc, State};
-use makowire::respond::{resume, sessions, stop, suspend};
+use makowire::respond::{is_claude, resume, sessions, stop, suspend};
 use makowire::store::Store;
 use std::fs;
 use std::io;
@@ -269,4 +269,20 @@ fn commands_refuse_without_a_person_and_keep_reminding() {
     assert!(code == 0 && text.contains("Resumed"), "{text}");
     assert_eq!(d.moving(), [true; 3]);
     assert!(!mako(&["sources"]).1.contains("SUSPENDED"));
+}
+
+#[test]
+fn a_session_that_names_another_program_is_noticed() {
+    let named = |name: &str| Proc {
+        pid: 1,
+        parent: 0,
+        start: 0,
+        name: name.into(),
+    };
+    for name in ["claude", "claude.exe", "node.exe", "2.1.355"] {
+        assert!(is_claude(&named(name)), "{name}");
+    }
+    for name in ["explorer.exe", "firefox", "claude2", "", "nodes"] {
+        assert!(!is_claude(&named(name)), "{name}");
+    }
 }

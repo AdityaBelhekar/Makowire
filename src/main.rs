@@ -404,6 +404,8 @@ struct Goal {
     session: String,
     project: String,
     place: String,
+    /// Whether its program is one that Claude Code runs as.
+    expected: bool,
 }
 
 fn goal(store: &Store, id: &str, end: bool) -> Result<Goal> {
@@ -419,6 +421,7 @@ fn goal(store: &Store, id: &str, end: bool) -> Result<Goal> {
         let root = s.process.clone().map_err(|why| {
             format!("nothing was done, because this session can't be matched: {why}")
         })?;
+        let expected = respond::is_claude(&root);
         let mut roots = vec![root];
         if let Some((_, procs)) = frozen.into_iter().find(|(a, _)| a.session == s.id) {
             for p in procs {
@@ -432,6 +435,7 @@ fn goal(store: &Store, id: &str, end: bool) -> Result<Goal> {
             project: label(&s),
             place: format!("{}, {}", one_line(&s.cwd, 60), one_line(&s.status, 20)),
             session: s.id,
+            expected,
         });
     }
     // Its own process has ended, but what it started may still be frozen.
@@ -441,6 +445,7 @@ fn goal(store: &Store, id: &str, end: bool) -> Result<Goal> {
             project: one_line(&a.project, 30),
             place: "only suspended leftovers".into(),
             session: a.session,
+            expected: true,
         });
     }
     Err("no running Claude Code session has that ID. Codex sessions can't be suspended yet. See: mako".into())
@@ -502,6 +507,12 @@ fn contain(id: &str, reason: Option<&str>, end: bool) -> Result<u8> {
     }
     if family.len() > 12 {
         println!("            and {} more", family.len() - 12);
+    }
+    // Any program of yours can write a session file that names another program.
+    if !goal.expected {
+        println!();
+        println!("  CAREFUL: Claude Code normally runs as \"claude\" or \"node\". This doesn't,");
+        println!("  so the session may be faked to make you hit the wrong program.");
     }
     println!();
     if end {

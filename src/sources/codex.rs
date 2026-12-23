@@ -140,7 +140,7 @@ pub(super) fn record(
     };
     Some(Record {
         id,
-        time: str_of(r, "timestamp"),
+        time: time_of(r),
         session: state.session.clone(),
         agent: state.agent.clone(),
         version: state.version.clone(),

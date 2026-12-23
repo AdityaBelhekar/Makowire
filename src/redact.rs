@@ -18,7 +18,10 @@ const PATTERNS: &[(&str, &str)] = &[
         "github-token",
         r"\b(?P<s>gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{20,})",
     ),
-    ("gitlab-token", r"\b(?P<s>glpat-[A-Za-z0-9_.-]{20,})"),
+    (
+        "gitlab-token",
+        r"\b(?P<s>gl(?:pat|rt|dt|ft|ptt|oas|cbt)-[A-Za-z0-9_.-]{20,})",
+    ),
     (
         "slack-token",
         r"\b(?P<s>xox[a-z]-[A-Za-z0-9-]{10,}|xapp-[A-Za-z0-9-]{10,})",
@@ -29,6 +32,25 @@ const PATTERNS: &[(&str, &str)] = &[
     ),
     // Anthropic, OpenAI and others share this prefix.
     ("api-key", r"\b(?P<s>sk-[A-Za-z0-9_-]{20,})"),
+    // Groq, xAI, Perplexity, Replicate, Linear, Notion, Supabase, Databricks, Mailgun,
+    // Twilio, DigitalOcean, Vault, Shopify, Postman, Grafana, Doppler, Square.
+    (
+        "api-key",
+        r"\b(?P<s>gsk_[A-Za-z0-9]{40,}|xai-[A-Za-z0-9]{40,}|pplx-[A-Za-z0-9]{32,}|r8_[A-Za-z0-9]{30,}|lin_api_[A-Za-z0-9]{32,}|ntn_[A-Za-z0-9]{40,}|sbp_[a-f0-9]{40}|dapi[a-f0-9]{32}|key-[a-f0-9]{32}|SK[a-f0-9]{32}|do[opr]_v1_[a-f0-9]{40,}|hv[sbr]\.[A-Za-z0-9_-]{24,}|shp(?:at|ca|pa|ss)_[A-Fa-f0-9]{32}|PMAK-[a-f0-9]{24}-[a-f0-9]{34}|gl(?:sa|c)_[A-Za-z0-9_+/=]{32,}|dp\.(?:pt|st|ct|sa|scim|audit)\.[A-Za-z0-9]{40,}|EAAA[A-Za-z0-9_-]{56,}|sq0[a-z]{3}-[A-Za-z0-9_-]{22,})",
+    ),
+    ("age-key", r"\b(?P<s>AGE-SECRET-KEY-1[A-Z0-9]{50,})"),
+    (
+        "azure-secret",
+        r"\b(?P<s>[A-Za-z0-9_-]{3}[0-9]Q~[A-Za-z0-9_~.-]{31,34})",
+    ),
+    (
+        "telegram-token",
+        r"\b(?P<s>[0-9]{8,10}:AA[A-Za-z0-9_-]{32,34})\b",
+    ),
+    (
+        "discord-token",
+        r"\b(?P<s>[MNO][A-Za-z0-9_-]{23,27}\.[A-Za-z0-9_-]{6}\.[A-Za-z0-9_-]{27,})",
+    ),
     (
         "stripe-key",
         r"\b(?P<s>[sr]k_(?:live|test)_[A-Za-z0-9]{10,}|whsec_[A-Za-z0-9]{20,})",
@@ -50,7 +72,54 @@ const PATTERNS: &[(&str, &str)] = &[
         "jwt",
         r"\b(?P<s>eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*)",
     ),
-    ("url-password", r"://[^\s/:@'\x22]*:(?P<s>[^\s/@'\x22]+)@"),
+    // Up to the last "@", because passwords may hold "/" and "@". The first part must have
+    // something other than digits, or the port in `localhost:3000/@vite` would match.
+    (
+        "url-password",
+        r"://[^\s/:@'\x22]*:(?P<s>[0-9]*[^\s/@'\x220-9][^\s'\x22]*|[0-9]+)@",
+    ),
+    (
+        "signed-url",
+        r"(?i)[?&](?:X-Amz-Signature|X-Amz-Security-Token|X-Goog-Signature|signature|sig)=(?P<s>[^\s&'\x22]{16,})",
+    ),
+    (
+        "cookie",
+        r"(?i)\bcookie[\x22'\\]*\s*:\s*[\x22'\\]*(?P<s>[^\s=;'\x22{}]+=[^\r\n'\x22\\]{8,})",
+    ),
+    (
+        "cookie",
+        r"\bcurl\b[^\n|;]*?\s(?:-b|--cookie)[ =]?[\x22']?(?P<s>[^\s=\x22']+=[^\s\x22']{4,})",
+    ),
+    // `mysql -pSECRET` without a space, `sshpass -p SECRET` with one.
+    (
+        "password-option",
+        r"\b(?:mysql|mysqldump|mysqladmin|mariadb)\b[^\n|;]*?\s-p[\x22']?(?P<s>[^\s\x22']{4,})",
+    ),
+    (
+        "password-option",
+        r"\b(?:sshpass|(?:docker|podman|registry)\s+login)\b[^\n|;]*?\s-p\s*[\x22']?(?P<s>[^\s\x22']{4,})",
+    ),
+    (
+        "password-option",
+        r"\bopenssl\b[^\n|;]*?\s-[kK]\s+[\x22']?(?P<s>[^\s\x22']{4,})",
+    ),
+    (
+        "password-option",
+        r"(?i)(?:\bpass|\s/password):[\x22']?(?P<s>[^\s\x22'\\]{4,})",
+    ),
+    (
+        "password-option",
+        r"(?i)\bnet\s+user\s+[^\s/]+\s+[\x22']?(?P<s>[^\s/*\x22'][^\s\x22']{3,})",
+    ),
+    (
+        "password-option",
+        r"(?i)\bConvertTo-SecureString\s+(?:-String\s+)?[\x22'](?P<s>[^\x22'\r\n]{4,})",
+    ),
+    // Capital letters, or `primary_key=...` in ordinary code would match.
+    (
+        "value",
+        r"\b[A-Z][A-Z0-9_]*_KEY=[\x22']?(?P<s>[^\s\x22'$\\][^\s\x22'\\]{11,})",
+    ),
     (
         "auth-header",
         r"(?i)\bauthorization[\x22'\\]*\s*[:=]\s*[\x22'\\]*(?:(?:basic|bearer|token|digest)\s+)?(?P<s>[^\s\x22'\\]{6,})",
@@ -71,7 +140,7 @@ const PATTERNS: &[(&str, &str)] = &[
 
 /// `password = "..."`, `"api_key": "..."`, `DB_PASSWORD=...`, also inside JSON.
 /// Three patterns because a quoted value may contain spaces.
-const NAMED: &str = r"(?i)(?:password|passwd|passphrase|_pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|secret[_-]?key(?:[_-]base)?)[\x22'\\]*\s*(?:=>|:=|[:=]{1,3})\s*";
+const NAMED: &str = r"(?i)(?:password|passwd|passphrase|passcode|_pwd|;\s*pwd|_pass|_credentials?|secret|token|account[_-]?key|api[_-]?key|access[_-]?key|private[_-]?key|secret[_-]?key(?:[_-]base)?)[\x22'\\]*\s*(?:=>|:=|[:=]{1,3})\s*";
 const VALUES: &[&str] = &[
     r"\\?\x22(?P<s>[^\x22\\\r\n]{4,})",
     r"\\?'(?P<s>[^'\\\r\n]{4,})",
@@ -110,7 +179,9 @@ pub fn redact(text: &mut String) -> u32 {
         let mut done = 0;
         for found in rule.captures_iter(text) {
             let secret = &found["s"];
-            if secret.starts_with("[redacted")
+            // Done already. `[redacted]hunter2` is not: only this file writes a space there.
+            if secret == "[redacted"
+                || secret.starts_with("[redacted ")
                 || NOT_SECRETS.contains(&secret.to_lowercase().as_str())
             {
                 continue;
@@ -204,6 +275,57 @@ mod tests {
     }
 
     #[test]
+    fn removes_secrets_from_commands_and_newer_formats() {
+        let (word, hex) = (fake("", 24), "0a1b2c3d".repeat(8));
+        for text in [
+            fake("gsk_", 52),
+            fake("xai-", 80),
+            fake("pplx-", 48),
+            fake("r8_", 37),
+            fake("lin_api_", 40),
+            fake("ntn_", 46),
+            fake("hvs.", 90),
+            fake("glrt-", 20),
+            fake("123456789:AA", 33),
+            fake("abc8Q~", 34),
+            format!("dop_v1_{hex}"),
+            format!("dapi{}", &hex[..32]),
+            format!("shpat_{}", &hex[..32]),
+            format!("sbp_{}", &hex[..40]),
+            format!("{}.{}.{}", fake("M", 23), fake("", 6), fake("", 38)),
+            format!("AGE-SECRET-KEY-1{}", "Q9".repeat(29)),
+            format!("export DB_PASS={word}"),
+            format!("STRIPE_KEY={word}"),
+            format!("Server=x;Uid=a;Pwd={word};"),
+            format!("AccountName=a;AccountKey={word}=="),
+            format!("mysql -uroot -p{word} shop"),
+            format!("sshpass -p {word} ssh a@b"),
+            format!("docker login -u a -p {word} r.example"),
+            format!("cmdkey /add:h /user:a /pass:{word}"),
+            format!("net user sam {word} /add"),
+            format!("openssl enc -k {word}"),
+            format!("ConvertTo-SecureString \"{word}\" -AsPlainText"),
+            format!("curl -b session={word} https://a.example"),
+            format!("https://b.example/f?sv=1&sig={word}"),
+            format!("postgres://sam:ab/{word}@db.example/x"),
+            format!("postgres://sam:ab@{word}@db.example/x"),
+            format!("password=[redacted]{word}"),
+        ] {
+            let mut after = text.clone();
+            assert_eq!(redact(&mut after), 1, "{text} -> {after}");
+            assert!(
+                !after.contains("Ab1Ab1") && !after.contains("0a1b2c"),
+                "{after}"
+            );
+            assert_eq!(
+                redact(&mut after),
+                0,
+                "second pass changes nothing: {after}"
+            );
+        }
+    }
+
+    #[test]
     fn removes_named_values_and_keeps_the_rest() {
         for (before, after) in [
             (
@@ -251,6 +373,13 @@ mod tests {
             "cat .env | grep PORT",
             "https://example.com:8080/path",
             "PWD=/home/sam/shop-api",
+            "http://localhost:3000/@vite/client",
+            "primary_key=products.identifier",
+            "fetch(url, { credentials: 'include' })",
+            "const cookie: { httpOnly: boolean }",
+            "mysql -u root -p shop",
+            "mkdir -p src/components",
+            "STRIPE_KEY=$STRIPE_KEY_FROM_VAULT",
             "a basic understanding of the task-list-and-other-things",
             "git commit -m 'fix the token parser'",
         ] {
