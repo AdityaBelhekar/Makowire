@@ -446,7 +446,7 @@ One small file to install, no runtime, steady memory on huge logs, safe parsing 
 | Finding processes | `sysinfo` |
 | Suspend and resume | Stop and continue signals on Linux and macOS, through `ps` and `kill`. On Windows, `NtSuspendProcess`: undocumented, but unchanged for decades. Tested on Windows, and on Linux processes through WSL. Not yet on macOS |
 
-Check each crate's current version and licence when adding it.
+Check each crate's current version and licence when adding it. A ready-made download has to include the licence notices of the libraries in it.
 
 ### Storage
 
@@ -579,8 +579,8 @@ The first column has a suggested answer, so work can start without waiting.
 
 | Suggested answer | Question | Needed by |
 |---|---|---|
-| Apache 2.0, for its patent terms | Which licence? | First public commit |
-| Yes | Is it open source? | First public commit |
+| Apache 2.0, for its patent terms. **Decided** | Which licence? | Done |
+| Yes. **Decided.** The command line, the desktop app and the basic rules are open source | Is it open source? | Done |
 | Use "Makowire", with the command `mako` | Is the name final? Trademark search first | Public launch |
 | Both Claude Code and Codex, Claude Code first | Which sources in 0.1? | Now |
 | Small command-line app first, then a desktop app. **Decided** | Which interface comes first? | Done |
@@ -600,7 +600,7 @@ Each step ends with something that runs.
 6. **Codex.** *Done.* The event format fitted with one addition: which shell reads a command (`tool.shell`), because Codex doesn't say it in the tool's name. No rule was changed for Codex. Checked on two real sessions only, both from the VS Code extension with full access.
 7. **Respond. Built**, and tested on harmless dummy processes only. Still to try on a real session: whether it survives a long pause, and what the Claude desktop app does when its session stops answering. `mako` without a command lists running sessions.
 8. **The rest of the commands.** Done: `watch`, `report`, `silence`, `purge`, `demo`, `sources` with `--json`, and alerts and source health in `mako` without a command.
-9. **Finish. Started.** Section 6.5 is met on Windows, and the README is written. Left: run CI on all three systems, try `suspend` on a real session, choose a licence, search for trademarks, and publish 0.1.
+9. **Finish. Started.** Section 6.5 is met on Windows, and the README is written. Left: run CI on all three systems, try `suspend` on a real session, search for trademarks, and publish 0.1.
 
 ## 17. Sources
 

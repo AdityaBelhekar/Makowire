@@ -2,8 +2,9 @@
 name = "makowire"
 version = "0.1.0"
 edition = "2024"
+license = "Apache-2.0"
 description = "Shows what AI tools and agents did, and flags what looks wrong"
-# Remove once the licence and name are decided (PRD section 15).
+# Remove once the name is final (PRD section 15).
 publish = false
 # Two commands from the same code: `mako`, and `makowire` for Linux users who already
 # have a notification program called mako.

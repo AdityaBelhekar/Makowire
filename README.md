@@ -89,3 +89,7 @@ Set `MAKOWIRE_DIR` to keep the database somewhere else.
 ## Status
 
 Version 0.1 is not released yet. It has been tested on Windows. Linux and macOS are supported by the code, but the full tests have not run there yet. The log formats it reads are not documented by their makers and can change at any time. `mako sources` shows how many records it did not understand.
+
+## Licence
+
+Copyright 2026 Aditya Belhekar. Free to use, change and share under the [Apache License 2.0](LICENSE).
