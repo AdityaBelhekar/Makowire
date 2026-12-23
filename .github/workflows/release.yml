@@ -1,0 +1,73 @@
+# Pushing a tag such as v0.1.0 builds the downloads and puts them in a draft release.
+# Nobody sees a draft until a person publishes it on GitHub.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+env:
+  GH_REPO: ${{ github.repository }}
+  TAG: ${{ github.ref_name }}
+jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+
+  draft:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The tag must match the version in Cargo.toml
+        run: grep -Fx "version = \"${TAG#v}\"" Cargo.toml
+      - run: gh release create "$TAG" --draft --verify-tag --title "Makowire ${TAG#v}" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  build:
+    needs: draft
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, name: windows-x64 }
+          - { os: macos-latest, target: aarch64-apple-darwin, name: macos-apple-silicon }
+          - { os: macos-latest, target: x86_64-apple-darwin, name: macos-intel }
+          # musl, so that it runs on every distribution, old or new.
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl, name: linux-x64 }
+    runs-on: ${{ matrix.os }}
+    env:
+      TARGET: ${{ matrix.target }}
+      FOLDER: makowire-${{ github.ref_name }}-${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - run: rustup toolchain install stable --profile minimal --target "$TARGET"
+      - run: cargo build --release --locked --target "$TARGET"
+      - name: Pack
+        run: |
+          mkdir "$FOLDER"
+          cp README.md LICENSE NOTICE "$FOLDER"
+          python3 scripts/licenses.py "$TARGET" > "$FOLDER/THIRD-PARTY-LICENSES.txt"
+          if [ "$RUNNER_OS" = Windows ]; then
+            cp "target/$TARGET/release/"{mako,makowire}.exe "$FOLDER"
+            7z a "$FOLDER.zip" "$FOLDER"
+          else
+            cp "target/$TARGET/release/"{mako,makowire} "$FOLDER"
+            tar -czf "$FOLDER.tar.gz" "$FOLDER"
+          fi
+      - run: gh release upload "$TAG" "$FOLDER".*
+        env:
+          GH_TOKEN: ${{ github.token }}

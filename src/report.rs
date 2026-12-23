@@ -6,7 +6,7 @@
 use crate::event::hash_hex;
 use crate::sources::{MAX_LINE, SourceKind, open_log};
 use crate::store::{Action, Alert, Result, Store};
-use crate::text::one_line;
+use crate::text::{count, one_line};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -270,7 +270,7 @@ impl Report {
             .collect();
         for (left_out, e, original) in &self.events {
             if *left_out > 0 {
-                writeln!(o, "- ({left_out} events not shown)")?;
+                writeln!(o, "- ({} not shown)", count(*left_out, "event"))?;
             }
             let (what, detail) = describe(e);
             let agent = match e["agent"].as_str() {
@@ -295,7 +295,7 @@ impl Report {
             )?;
         }
         if self.left_out_after > 0 {
-            writeln!(o, "- ({} events not shown)", self.left_out_after)?;
+            writeln!(o, "- ({} not shown)", count(self.left_out_after, "event"))?;
         }
 
         writeln!(o, "\n## Can this still be checked?\n")?;
@@ -314,7 +314,8 @@ impl Report {
                 }
                 Original::Unreadable => "the file is there but could not be read.",
             };
-            writeln!(o, "- **{}** ({n} events): {means}", original.name())?;
+            let events = count(n, "event");
+            writeln!(o, "- **{}** ({events}): {means}", original.name())?;
         }
         writeln!(
             o,
@@ -345,10 +346,10 @@ impl Report {
             };
             writeln!(
                 o,
-                "- {}: {} on {} processes. Result: {}{reason}",
+                "- {}: {} on {}. Result: {}{reason}",
                 store.local(&a.time)?,
                 a.action,
-                a.processes.len(),
+                count(a.processes.len(), "process"),
                 code(&a.result, 200)
             )?;
         }

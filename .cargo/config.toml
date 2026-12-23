@@ -1,0 +1,4 @@
+# Without this, Makowire only starts on Windows computers that have Microsoft's C++
+# runtime installed.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]

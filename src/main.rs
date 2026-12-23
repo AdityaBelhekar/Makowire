@@ -6,7 +6,7 @@ use makowire::respond::{self, Session};
 use makowire::rules::Severity;
 use makowire::sources::{self, Position, SourceKind, open_log};
 use makowire::store::{Action, Alert, Result, Store, default_dir};
-use makowire::text::{one_line, safe_json};
+use makowire::text::{count, one_line, safe_json};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
@@ -238,10 +238,11 @@ fn recent() -> Result<u8> {
         writeln!(out, "     and {} more", single.len() - 5)?;
     }
     for rule in makowire::rules::RULES {
-        let count = habit.iter().filter(|a| a.rule == rule.id).count();
-        if count > 0 {
+        let sessions = habit.iter().filter(|a| a.rule == rule.id).count();
+        if sessions > 0 {
             let mark = mark(rule.severity);
-            writeln!(out, "{mark} {}: {count} sessions", rule.title)?;
+            let sessions = count(sessions, "session");
+            writeln!(out, "{mark} {}: {sessions}", rule.title)?;
         }
     }
     if !alerts.is_empty() {
@@ -263,11 +264,12 @@ fn recent() -> Result<u8> {
         let failed = failed.iter().filter(|(k, _)| *k == kind).count();
         writeln!(
             out,
-            "  {:13} last event {}\n  {:13} {} records not understood, {failed} files unreadable",
+            "  {:13} last event {}\n  {:13} {} not understood, {} unreadable",
             kind.name(),
             one_line(&last, 30),
             "",
-            h.stats.not_understood()
+            count(h.stats.not_understood(), "record"),
+            count(failed, "file")
         )?;
     }
     writeln!(out, "  Details, and what can't be seen: mako sources")?;
@@ -290,12 +292,13 @@ fn mark(severity: Severity) -> &'static str {
 }
 
 fn tally(alerts: &[Alert]) -> String {
-    let count = |s| {
+    let with = |s| {
         let same = |a: &&Alert| a.rule().is_some_and(|r| r.severity == s);
         alerts.iter().filter(same).count()
     };
-    let (high, medium) = (count(Severity::High), count(Severity::Medium));
-    format!("{} alerts: {high} high, {medium} medium", alerts.len())
+    let (high, medium) = (with(Severity::High), with(Severity::Medium));
+    let alerts = count(alerts.len(), "alert");
+    format!("{alerts}: {high} high, {medium} medium")
 }
 
 /// Lists the running sessions, with the IDs the other commands take.
@@ -919,18 +922,20 @@ fn purge() -> Result<u8> {
     println!();
     println!("  {shown}");
     println!(
-        "  {events} events and {} alerts",
-        store.alerts(None, None)?.len()
+        "  {} and {}",
+        count(events, "event"),
+        count(store.alerts(None, None)?.len(), "alert")
     );
     println!(
-        "  {} silenced causes, and the record of suspended and stopped sessions",
-        store.silences()?.len()
+        "  {}, and the record of suspended and stopped sessions",
+        count(store.silences()?.len(), "silenced cause")
     );
     println!();
     println!("  This can't be undone. The logs of Claude Code and Codex stay, and so do");
     println!("  reports you saved. The next scan reads the logs that still exist again.");
     if gone > 0 {
-        println!("  {gone} logs no longer exist, so what came from them is lost for good.");
+        let logs = count(gone, "deleted log");
+        println!("  What came from {logs} is lost for good.");
     }
     println!();
     if !confirm("erase")? {
@@ -1107,7 +1112,8 @@ fn show(caught: Caught, since: Since, project: Option<&str>, json: bool) -> Resu
     if names.is_empty() {
         writeln!(
             out,
-            "No Claude Code or Codex logs were found, so nothing new was checked."
+            "No Claude Code or Codex logs were found, so nothing new was checked.\n\
+             To see how it looks with made-up sessions: mako demo"
         )?;
     } else {
         writeln!(out, "Checked {}, {range}.", names.join(" and "))?;
@@ -1132,8 +1138,8 @@ fn show(caught: Caught, since: Since, project: Option<&str>, json: bool) -> Resu
         writeln!(out, "[! ] MEDIUM  {}", rule.title)?;
         writeln!(
             out,
-            "     {} sessions, last {}  {}",
-            habit.len(),
+            "     {}, last {}  {}",
+            count(habit.len(), "session"),
             day(newest.last.as_deref().unwrap_or(""))?,
             rule.id.trim_end_matches('b')
         )?;
@@ -1142,7 +1148,8 @@ fn show(caught: Caught, since: Since, project: Option<&str>, json: bool) -> Resu
             writeln!(out, "     {n:4}  {name:30}  alert {}", &a.id[..8])?;
         }
         if projects.len() > 5 {
-            writeln!(out, "     and {} more projects", projects.len() - 5)?;
+            let more = count(projects.len() - 5, "more project");
+            writeln!(out, "     and {more}")?;
         }
         writeln!(out, "     Normal in one of these? mako silence <alert>")?;
         writeln!(out, "     Not proven: {}", rule.not_proven)?;
@@ -1151,8 +1158,9 @@ fn show(caught: Caught, since: Since, project: Option<&str>, json: bool) -> Resu
     }
     writeln!(
         out,
-        "{}. {not_understood} records not understood (see: mako sources).",
-        tally(&alerts)
+        "{}. {} not understood (see: mako sources).",
+        tally(&alerts),
+        count(not_understood, "record")
     )?;
     writeln!(out, "{silenced} more are silenced (see: mako silence).")?;
     for (_, f) in failed.iter().take(5) {

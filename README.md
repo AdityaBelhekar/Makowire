@@ -19,13 +19,15 @@ $ mako demo
 
 ## Install
 
-There is no ready-made download yet. You need [Rust](https://rustup.rs) and a C compiler. In this folder, run:
+Version 0.1 isn't released yet, so there is no download. Once it is, the [Releases page](https://github.com/AdityaBelhekar/Makowire/releases) will have one for Windows, macOS and Linux: unpack it, open a terminal in that folder and run `./mako`. The downloads won't be signed, so Windows and macOS will warn you.
+
+Until then, you need [Rust](https://rustup.rs) and a C compiler:
 
 ```sh
-cargo install --path . --locked
+cargo install --git https://github.com/AdityaBelhekar/Makowire --locked
 ```
 
-That gives you `mako`, and the same program as `makowire` in case another program on your computer is called `mako`.
+Both give you `mako`, and the same program as `makowire` in case another program on your computer is called `mako`.
 
 ## Use
 
@@ -61,6 +63,27 @@ The first scan reads all your logs, so it can take from seconds to minutes. Late
 
 An alert is a reason to look, not proof. Each one says what it does not prove.
 
+## How it works
+
+```mermaid
+flowchart LR
+    A[Claude Code logs] --> C[Read only what is new]
+    B[Codex logs] --> C
+    C --> D[Check the rules]
+    D --> E[Remove known secrets]
+    E --> F[(Local database)]
+    F --> G[Alerts and reports]
+    G --> H{You decide}
+    H --> I[Suspend, resume or stop]
+```
+
+- **Commands are parsed, not searched for words.** Makowire follows pipes, variables, nested shells and `cd`, so `X=.env; cat $X` counts as reading a secret.
+- **Evidence can be checked.** A report compares each line with the original log, and says if it changed or is gone.
+- **Big logs are fine.** A made-up 190 MB log took 13 seconds and at most 15 MB of memory on a Windows laptop.
+- **Logs are treated as hostile.** An agent can write anything into them, so the tests feed Makowire damaged and malicious ones.
+
+It is written in Rust and stores its data in SQLite.
+
 ## What it can't see
 
 **No alerts does not mean nothing went wrong.** The rules read the text in the logs, so these get past them:
@@ -91,6 +114,10 @@ If the database is ever damaged, Makowire tells you and leaves the file alone. R
 ## Status
 
 Version 0.1 is not released yet. It has been tested on Windows. Linux and macOS are supported by the code, but the full tests have not run there yet. The log formats it reads are not documented by their makers and can change at any time. `mako sources` shows how many records it did not understand.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Found a security problem? Please follow [SECURITY.md](SECURITY.md) instead of opening an issue.
 
 ## Licence
 

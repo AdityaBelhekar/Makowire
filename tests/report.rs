@@ -502,12 +502,12 @@ fn without_a_command_it_shows_alerts_and_health() {
     let (code, text) = t.run(&[]);
     assert_eq!(code, 0, "{text}");
     assert!(
-        text.contains("1 alerts: 0 high, 1 medium, 0 silenced"),
+        text.contains("1 alert: 0 high, 1 medium, 0 silenced"),
         "{text}"
     );
     assert!(text.contains(&format!("[! ] {id}  shop-api")), "{text}");
     assert!(
-        text.contains("1 records not understood, 0 files unreadable"),
+        text.contains("1 record not understood, 0 files unreadable"),
         "{text}"
     );
 

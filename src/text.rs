@@ -10,6 +10,17 @@ fn is_unsafe(c: char) -> bool {
             | '\u{FFF9}'..='\u{FFFB}' | '\u{E0000}'..='\u{E007F}')
 }
 
+/// "1 alert", "2 alerts", "2 processes".
+pub fn count(n: impl TryInto<u64>, word: &str) -> String {
+    let n = n.try_into().unwrap_or(u64::MAX);
+    let end = match n {
+        1 => "",
+        _ if word.ends_with('s') => "es",
+        _ => "s",
+    };
+    format!("{n} {word}{end}")
+}
+
 /// One safe line of at most `max` characters.
 pub fn one_line(text: &str, max: usize) -> String {
     let mut out = String::new();
