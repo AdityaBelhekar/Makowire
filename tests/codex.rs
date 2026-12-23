@@ -292,7 +292,7 @@ fn the_same_rules_catch_codex() {
         ["MW-001", "MW-005"]
     );
     assert_eq!(
-        rules(r#"await tools.exec_command({cmd:"rm -rf ~/Documents"})"#),
+        rules(r#"await tools.exec_command({cmd:"rm -rf ~"})"#),
         ["MW-002"]
     );
     assert!(rules(r#"await tools.exec_command({cmd:"npm test"})"#).is_empty());

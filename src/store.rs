@@ -20,7 +20,7 @@ pub type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 /// is read, so new rules need the logs to be read again.
 // ponytail: until 0.1 ships, a new version starts the database afresh. After that,
 // migrate, because the original logs may be gone.
-const SCHEMA_VERSION: i64 = 5;
+const SCHEMA_VERSION: i64 = 6;
 /// Longer text is cut. The event still points to the original file and line.
 const MAX_TEXT: usize = 16 * 1024;
 const KEEP_DAYS: u32 = 90;
@@ -751,7 +751,7 @@ fn raise_alerts(tx: &Transaction, session: Option<&str>) -> Result<()> {
         // One alert per site or folder would be far too many. These share one per session.
         let key = match f.kind.as_str() {
             "contact" => "",
-            "MW-002" => f.key.split(' ').next().unwrap_or_default(),
+            "MW-002" | "MW-002b" => f.key.split(' ').next().unwrap_or_default(),
             _ => &f.key,
         };
         let id = hash_hex(format!("{rule}\n{}\n{key}", session.unwrap_or("")).as_bytes());

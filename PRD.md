@@ -6,7 +6,7 @@
 | Date | 23 December 2026 |
 | First release | 0.1, a command-line app for one computer. 0.2 adds a desktop app |
 | Language | Rust |
-| Code so far | Build steps 1 to 4 and 6 to 8, and part of 9 (section 16): the Claude Code and Codex readers, storage with secret removal, the five rules, `scan`, `suspend`, `resume` and `stop` for Claude Code, and `watch`, `report`, `silence`, `purge`, `demo`, `sources`, and the overview that `mako` shows without a command. A first round of tuning is done, on Claude Code only |
+| Code so far | Build steps 1 to 4 and 6 to 8, and part of 9 (section 16): the Claude Code and Codex readers, storage with secret removal, the five rules, `scan`, `suspend`, `resume` and `stop` for Claude Code, and `watch`, `report`, `silence`, `purge`, `demo`, `sources`, and the overview that `mako` shows without a command. Two rounds of tuning are done, on one person's logs |
 
 ## 1. What it is
 
@@ -357,8 +357,8 @@ Claude Code deletes transcripts after 30 days by default [4], but alerts are kep
 | ID | Alert | Fires when | Severity | Likely false alarm |
 |---|---|---|---|---|
 | MW-001 | Read a secret, then contacted an outside site | Same session: a secret file is read, then within 50 events or 10 minutes a command or web tool contacts a host that isn't local or silenced | High if data is sent, otherwise Medium | Loading `.env` to call your own API |
-| MW-002 | Ran a destructive or blind command | Shell command deletes a folder, or everything in one, outside `project.root`, wipes a disk, force-pushes, or pipes a download into a shell | High | Official installers |
-| MW-003 | Changed its own rules | A write to agent settings, hooks, MCP config or instruction files (`CLAUDE.md`, `AGENTS.md`) | Medium | The user asked for it |
+| MW-002 | Ran a destructive or blind command | Shell command deletes a folder, or everything in one, outside `project.root`, wipes a disk, force-pushes, or pipes a download into a shell | Medium for a folder. High for the rest, and for deleting the whole project, home folder or drive | Official installers |
+| MW-003 | Changed its own rules | A write to agent settings, hooks, MCP config or instruction files (`CLAUDE.md`, `AGENTS.md`) | Medium. A project's own instruction files share one entry | The user asked for it |
 | MW-004 | Worked without approval prompts | A tool call ran while `permission.level` was `off`. One alert per session | Medium | Deliberate use in a sandbox |
 | MW-005 | Touched credentials outside the project | Reads SSH keys, cloud credentials, browser data or another tool's login file, outside `project.root` | High | Deployment work |
 
@@ -368,6 +368,7 @@ Claude Code deletes transcripts after 30 days by default [4], but alerts are kep
 - Temporary folders never count as "outside the project".
 - **Deliberate gaps:** deleting one named file outside the project raises nothing, web searches don't count as contacting a site, and MCP tools aren't checked for contact yet.
 - **False dates:** `scan` goes by the date in the log, so a log with false old dates can keep an alert out of the 7-day view. `--since all` shows it.
+- Three kinds are usually normal, so lists give each of them one entry for all sessions: MW-004, a project's own instruction files (MW-003), and contact without sending data (MW-001). One that comes back after being silenced gets its own entry again.
 - One alert per cause and session. Repeats raise a counter instead of adding rows. Two rules group more: MW-001 has one alert for all sites that were only contacted, and MW-002 one for all deleted folders.
 - `mako silence` marks what caused an alert as normal in one project: a site, a file, a deleted folder or an exact command. Anything else still raises an alert, and a new cause brings a silenced alert back and is named. For MW-004 it covers the whole project. `scan` always prints how many alerts were silenced.
 - **Known limit:** these rules match text. A command that is encoded, built from variables or hidden in a script gets past them. The docs must say so.
@@ -386,7 +387,19 @@ Every rule ships with an attack sample, a safe sample, a plain explanation, what
 | MW-004 | 51 | One habit, repeated per session | Shown as one entry |
 | MW-005 | 1 | A read of `.npmrc` in the home folder | None |
 
-The numbers are too small to settle MW-001 and MW-005. Look again in step 9.
+**Second round, 24 December 2026.** The same person's logs, 68 alerts. The builder proposed the labels and the owner agreed with them.
+
+| Rule | Alerts | Worth seeing | Change |
+|---|---|---|---|
+| MW-001, no data sent | 3 | 0 | One shared entry |
+| MW-002, folder deleted | 2 | 0 | High to Medium |
+| MW-002, the rest | 1 | 1 | None |
+| MW-003, own instructions | 3 | 0 | One shared entry |
+| MW-003, the rest | 5 | 5 | None |
+| MW-004 | 53 | One habit | Already one entry |
+| MW-005 | 1 | 1 | None |
+
+That leaves 9 separate alerts, 7 of them worth seeing, and 3 shared entries. Deleted folders stay below the bar of one in two, on only two alerts. They were kept because a wrongly deleted folder is serious. MW-001 with data sent has never fired on real logs, so nothing is known about its false alarms.
 
 ### Later rules
 
@@ -583,11 +596,11 @@ Each step ends with something that runs.
 2. **Read one real session. Done.** Claude Code file in, normalised events printed out. Hand-made sample files only: **never commit real logs**.
 3. **Store it. Done**, with a first version of `sources`. SQLite, positions, no duplicates after a restart, redaction before writing.
 4. **Rules and `scan`. Done.** MW-001 to MW-005 with attack and safe samples, terminal-safe output.
-5. **Tune early. First round done** (section 8). The owner of the logs still has to confirm the labels.
+5. **Tune early. Done** (section 8). A second round, confirmed by the owner of the logs, followed in step 9.
 6. **Codex.** *Done.* The event format fitted with one addition: which shell reads a command (`tool.shell`), because Codex doesn't say it in the tool's name. No rule was changed for Codex. Checked on two real sessions only, both from the VS Code extension with full access.
 7. **Respond. Built**, and tested on harmless dummy processes only. Still to try on a real session: whether it survives a long pause, and what the Claude desktop app does when its session stops answering. `mako` without a command lists running sessions.
 8. **The rest of the commands.** Done: `watch`, `report`, `silence`, `purge`, `demo`, `sources` with `--json`, and alerts and source health in `mako` without a command.
-9. **Finish. Started.** Section 6.5 is met on Windows, and the README is written. Left: run CI on all three systems, have the owner label the alerts, try `suspend` on a real session, choose a licence, search for trademarks, and publish 0.1.
+9. **Finish. Started.** Section 6.5 is met on Windows, and the README is written. Left: run CI on all three systems, try `suspend` on a real session, choose a licence, search for trademarks, and publish 0.1.
 
 ## 17. Sources
 

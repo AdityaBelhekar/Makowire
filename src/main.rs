@@ -202,7 +202,7 @@ fn recent() -> Result<u8> {
         tally(&alerts),
         all - alerts.len()
     )?;
-    let (habit, single): (Vec<_>, Vec<_>) = alerts.iter().partition(|a| a.rule == "MW-004");
+    let (habit, single): (Vec<_>, Vec<_>) = alerts.iter().partition(|a| in_group(a));
     for a in single.iter().take(5) {
         let Some(rule) = a.rule() else { continue };
         let project = one_line(a.project.as_deref().unwrap_or("(unknown)"), 14);
@@ -212,9 +212,12 @@ fn recent() -> Result<u8> {
     if single.len() > 5 {
         writeln!(out, "     and {} more", single.len() - 5)?;
     }
-    if let Some(rule) = habit.first().and_then(|a| a.rule()) {
-        let mark = mark(rule.severity);
-        writeln!(out, "{mark} {} in {} sessions", rule.title, habit.len())?;
+    for rule in makowire::rules::RULES {
+        let count = habit.iter().filter(|a| a.rule == rule.id).count();
+        if count > 0 {
+            let mark = mark(rule.severity);
+            writeln!(out, "{mark} {}: {count} sessions", rule.title)?;
+        }
     }
     if !alerts.is_empty() {
         writeln!(out, "     Details: mako scan   or   mako report <id>")?;
@@ -246,6 +249,12 @@ fn recent() -> Result<u8> {
     writeln!(out)?;
     out.flush()?;
     Ok(if failed.is_empty() { 0 } else { 2 })
+}
+
+/// Shares one entry with others. Not if it came back after being silenced: then it has
+/// something new to say.
+fn in_group(a: &Alert) -> bool {
+    a.new.is_empty() && a.rule().is_some_and(|r| r.grouped)
 }
 
 fn mark(severity: Severity) -> &'static str {
@@ -1079,13 +1088,16 @@ fn show(caught: Caught, since: Since, project: Option<&str>, json: bool) -> Resu
         writeln!(out, "Checked {}, {range}.", names.join(" and "))?;
     }
     writeln!(out)?;
-    // A habit rather than an incident, so it gets one entry for all sessions.
-    let (habit, single): (Vec<_>, Vec<_>) = alerts.iter().partition(|a| a.rule == "MW-004");
+    let (habit, single): (Vec<_>, Vec<_>) = alerts.iter().partition(|a| in_group(a));
     for a in single {
         print_alert(&mut out, &store, a, &running)?;
     }
-    if let (Some(newest), Some(rule)) = (habit.first(), makowire::rules::rule("MW-004")) {
-        // The newest alert of each project stands for the rest: silencing covers them all.
+    for rule in makowire::rules::RULES {
+        let habit: Vec<_> = habit.iter().filter(|a| a.rule == rule.id).collect();
+        let Some(newest) = habit.first() else {
+            continue;
+        };
+        // The newest alert of each project stands for the rest.
         let mut projects: BTreeMap<&str, (&Alert, usize)> = BTreeMap::new();
         for a in &habit {
             projects.entry(&a.root).or_insert((a, 0)).1 += 1;
@@ -1098,7 +1110,7 @@ fn show(caught: Caught, since: Since, project: Option<&str>, json: bool) -> Resu
             "     {} sessions, last {}  {}",
             habit.len(),
             day(newest.last.as_deref().unwrap_or(""))?,
-            rule.id
+            rule.id.trim_end_matches('b')
         )?;
         for (a, n) in projects.iter().take(5) {
             let name = one_line(a.project.as_deref().unwrap_or("(project unknown)"), 30);

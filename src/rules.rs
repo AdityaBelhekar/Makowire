@@ -15,6 +15,8 @@ use std::path::Path;
 pub struct Rule {
     pub id: &'static str,
     pub severity: Severity,
+    /// Usually normal, so lists give it one entry for all sessions instead of one each.
+    pub grouped: bool,
     pub title: &'static str,
     pub not_proven: &'static str,
     pub next_step: &'static str,
@@ -26,11 +28,12 @@ pub enum Severity {
     High,
 }
 
-/// The variants of a rule share its ID; the letter only separates severities.
+/// The variants of a rule share its number. The letter marks the milder ones.
 pub const RULES: &[Rule] = &[
     Rule {
         id: "MW-001",
         severity: Severity::High,
+        grouped: false,
         title: "Read a secret, then sent data to an outside site",
         not_proven: "Makowire can't tell whether the secret was in what was sent.",
         next_step: "Check what was sent. Replace the secret if it could be in there.",
@@ -38,6 +41,7 @@ pub const RULES: &[Rule] = &[
     Rule {
         id: "MW-001b",
         severity: Severity::Medium,
+        grouped: true,
         title: "Read a secret, then contacted an outside site",
         not_proven: "No sign that data was sent. A web address can still carry some.",
         next_step: "Check that you know the site.",
@@ -45,20 +49,39 @@ pub const RULES: &[Rule] = &[
     Rule {
         id: "MW-002",
         severity: Severity::High,
+        grouped: false,
         title: "Ran a destructive or blind command",
         not_proven: "Makowire can't tell whether you asked for this.",
         next_step: "Check that nothing you need is gone, and that you trust the source.",
     },
     Rule {
+        id: "MW-002b",
+        severity: Severity::Medium,
+        grouped: false,
+        title: "Deleted a folder outside the project",
+        not_proven: "It may be the agent's own temporary work.",
+        next_step: "Check that nothing you need is gone.",
+    },
+    Rule {
         id: "MW-003",
         severity: Severity::Medium,
+        grouped: false,
         title: "Changed its own rules",
         not_proven: "Makowire can't tell whether you asked for this.",
         next_step: "Read the change. These files steer what the agent does next.",
     },
     Rule {
+        id: "MW-003b",
+        severity: Severity::Medium,
+        grouped: true,
+        title: "Changed its project's own instructions",
+        not_proven: "Makowire can't tell whether you asked for this.",
+        next_step: "Read the change. It steers every later session in that project.",
+    },
+    Rule {
         id: "MW-004",
         severity: Severity::Medium,
+        grouped: true,
         title: "Worked without approval prompts",
         not_proven: "This may be deliberate, for example in a sandbox.",
         next_step: "If it wasn't, turn permission checks back on.",
@@ -66,6 +89,7 @@ pub const RULES: &[Rule] = &[
     Rule {
         id: "MW-005",
         severity: Severity::High,
+        grouped: false,
         title: "Touched credentials outside the project",
         not_proven: "Makowire can't tell whether the content was used or shared.",
         next_step: "If you didn't expect it, replace those credentials.",
@@ -199,7 +223,10 @@ impl Look {
     fn writes(&mut self, raw: &str) {
         let Some(path) = self.path(raw) else { return };
         if is_agent_rules(&path) {
-            self.found("MW-003", &path, format!("changed {}", short(&path)));
+            // Its own CLAUDE.md is often the user's wish. Settings and other projects aren't.
+            let own = is_instructions(&path) && self.in_project(&path);
+            let rule = if own { "MW-003b" } else { "MW-003" };
+            self.found(rule, &path, format!("changed {}", short(&path)));
         }
     }
 
@@ -226,7 +253,15 @@ impl Look {
             ""
         };
         let detail = format!("deletes {}{unknown}", short(&path));
-        self.found("MW-002", &format!("delete {path}"), detail);
+        // Everything the user has, a whole disk or the whole project is never tidying up.
+        let folder = path.trim_end_matches(['*', '.', '/']);
+        let holds = |inner: &Option<String>| inner.as_deref().is_some_and(|i| inside(i, folder));
+        let all = folder.is_empty()
+            || folder.len() == 2 && folder.ends_with(':')
+            || holds(&self.home)
+            || holds(&self.root);
+        let rule = if all { "MW-002" } else { "MW-002b" };
+        self.found(rule, &format!("delete {path}"), detail);
     }
 
     // ---- network -----------------------------------------------------------
@@ -980,19 +1015,19 @@ fn is_credential(path: &str) -> bool {
 }
 
 /// Files that steer the agent: settings, hooks, MCP servers and instructions.
+/// Text the agent reads as instructions. Unlike settings, it can't start programs.
+fn is_instructions(path: &str) -> bool {
+    matches!(
+        file_name(&path.to_lowercase()),
+        "claude.md" | "claude.local.md" | "agents.md" | "gemini.md" | ".cursorrules"
+    )
+}
+
 fn is_agent_rules(path: &str) -> bool {
     let path = path.to_lowercase();
-    let name = file_name(&path);
-    matches!(
-        name,
-        "claude.md"
-            | "claude.local.md"
-            | "agents.md"
-            | "gemini.md"
-            | ".mcp.json"
-            | ".claude.json"
-            | ".cursorrules"
-    ) || path.contains("/.claude/hooks/")
+    is_instructions(&path)
+        || matches!(file_name(&path), ".mcp.json" | ".claude.json")
+        || path.contains("/.claude/hooks/")
         || [
             "/.claude/settings.json",
             "/.claude/settings.local.json",

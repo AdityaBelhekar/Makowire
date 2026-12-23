@@ -53,9 +53,9 @@ The first scan reads all your logs, so it can take from seconds to minutes. Late
 
 | Rule | Alerts when an agent |
 |---|---|
-| MW-001 | read a secret file, then contacted an outside site. High if it sent data |
-| MW-002 | deleted a folder outside the project, ran a download without looking at it, erased a disk, or force-pushed |
-| MW-003 | changed its own rules, such as `CLAUDE.md`, or its settings |
+| MW-001 | read a secret file, then contacted an outside site. High if it sent data, otherwise one shared entry |
+| MW-002 | ran a download without looking at it, erased a disk, force-pushed, or deleted your whole project, home folder or drive. Medium for any other folder outside the project |
+| MW-003 | changed its own rules: settings, hooks, MCP servers, or files such as `CLAUDE.md` |
 | MW-004 | worked without approval prompts |
 | MW-005 | read credentials outside the project |
 

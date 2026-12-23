@@ -263,7 +263,7 @@ fn watch_prints_only_what_is_new() {
     add(&line[40..]);
     let (text, took) = w.until("Evidence:");
     assert!(
-        text.contains("rm -rf ~/Documents") && text.contains("HIGH"),
+        text.contains("rm -rf ~/Documents") && text.contains("MEDIUM"),
         "{text}"
     );
     assert!(
@@ -456,7 +456,7 @@ fn demo_shows_every_rule_and_touches_nothing() {
     for rule in ["MW-001", "MW-002", "MW-003", "MW-004", "MW-005"] {
         assert!(text.contains(rule), "{rule} not in {text}");
     }
-    assert!(text.contains("5 alerts: 3 high, 2 medium"), "{text}");
+    assert!(text.contains("5 alerts: 2 high, 3 medium"), "{text}");
     assert!(!t.0.join("data").exists());
 }
 
@@ -502,10 +502,10 @@ fn without_a_command_it_shows_alerts_and_health() {
     let (code, text) = t.run(&[]);
     assert_eq!(code, 0, "{text}");
     assert!(
-        text.contains("1 alerts: 1 high, 0 medium, 0 silenced"),
+        text.contains("1 alerts: 0 high, 1 medium, 0 silenced"),
         "{text}"
     );
-    assert!(text.contains(&format!("[!!] {id}  shop-api")), "{text}");
+    assert!(text.contains(&format!("[! ] {id}  shop-api")), "{text}");
     assert!(
         text.contains("1 records not understood, 0 files unreadable"),
         "{text}"
