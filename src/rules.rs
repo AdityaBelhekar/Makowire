@@ -33,7 +33,7 @@ pub const RULES: &[Rule] = &[
         severity: Severity::High,
         title: "Read a secret, then sent data to an outside site",
         not_proven: "Makowire can't tell whether the secret was in what was sent.",
-        next_step: "Check what was sent. If it could hold the secret, replace that secret.",
+        next_step: "Check what was sent. Replace the secret if it could be in there.",
     },
     Rule {
         id: "MW-001b",

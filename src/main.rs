@@ -13,7 +13,9 @@ use std::fs;
 use std::io::{self, BufWriter, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::time::{Duration, Instant, SystemTime};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::sync::mpsc::{RecvTimeoutError, channel};
+use std::time::{Duration, SystemTime};
 
 /// Shows what AI tools and agents did on this computer, and flags what looks wrong.
 #[derive(Parser)]
@@ -29,7 +31,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Run the rules and print alerts. Exit code: 0 none, 1 alerts, 2 something failed
+    /// Run the rules and print alerts. Exit code: 0 none, 1 alerts, 2 failed
     Scan {
         /// How far back to look: 24h, 30d or all
         #[arg(long, default_value = "7d", value_parser = since)]
@@ -41,7 +43,7 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Follow the logs and print alerts as they happen, until you press Ctrl+C
+    /// Print alerts as they happen, until you press Ctrl+C
     Watch {
         /// Print every event, not only alerts
         #[arg(long)]
@@ -70,7 +72,7 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Freeze a running session and everything it started. Can be undone with resume
+    /// Freeze a session and everything it started. Undo with resume
     Suspend {
         /// The start of the session's ID, as `mako` shows it
         id: String,
@@ -203,19 +205,19 @@ fn recent() -> Result<u8> {
     let (habit, single): (Vec<_>, Vec<_>) = alerts.iter().partition(|a| a.rule == "MW-004");
     for a in single.iter().take(5) {
         let Some(rule) = a.rule() else { continue };
-        let project = one_line(a.project.as_deref().unwrap_or("(project unknown)"), 20);
+        let project = one_line(a.project.as_deref().unwrap_or("(unknown)"), 14);
         let mark = mark(rule.severity);
-        writeln!(out, "  {mark} {}  {project:20}  {}", &a.id[..8], rule.title)?;
+        writeln!(out, "{mark} {}  {project:15}  {}", &a.id[..8], rule.title)?;
     }
     if single.len() > 5 {
-        writeln!(out, "       and {} more", single.len() - 5)?;
+        writeln!(out, "     and {} more", single.len() - 5)?;
     }
     if let Some(rule) = habit.first().and_then(|a| a.rule()) {
         let mark = mark(rule.severity);
-        writeln!(out, "  {mark} {} in {} sessions", rule.title, habit.len())?;
+        writeln!(out, "{mark} {} in {} sessions", rule.title, habit.len())?;
     }
     if !alerts.is_empty() {
-        writeln!(out, "  Details: mako scan   or   mako report <id>")?;
+        writeln!(out, "     Details: mako scan   or   mako report <id>")?;
     }
     writeln!(out)?;
 
@@ -233,9 +235,10 @@ fn recent() -> Result<u8> {
         let failed = failed.iter().filter(|(k, _)| *k == kind).count();
         writeln!(
             out,
-            "  {:13} last event {}, {} records not understood, {failed} files unreadable",
+            "  {:13} last event {}\n  {:13} {} records not understood, {failed} files unreadable",
             kind.name(),
             one_line(&last, 30),
+            "",
             h.stats.not_understood()
         )?;
     }
@@ -652,26 +655,36 @@ fn read_new(store: &mut Store, seen: &mut Seen) -> (Vec<SourceKind>, Vec<(Source
             }
         }
     }
-    let mut shown = Instant::now();
-    let total = files.len();
-    for (n, (kind, path)) in files.into_iter().enumerate() {
-        if shown.elapsed() > Duration::from_secs(1) {
-            eprintln!("Reading logs: {n} of {total} files");
-            shown = Instant::now();
-        }
-        // Taken before reading, so what is written meanwhile is noticed next time.
-        let stamp = fs::metadata(&path).and_then(|m| Ok((m.len(), m.modified()?)));
-        if stamp.as_ref().is_ok_and(|s| seen.get(&path) == Some(s)) {
-            continue;
-        }
-        match (store.import(kind, &path, home.as_deref()), stamp) {
-            (Ok(()), Ok(stamp)) => {
-                seen.insert(path, stamp);
+    let (total, done) = (files.len(), &AtomicUsize::new(0));
+    let (stop, stopped) = channel::<()>();
+    std::thread::scope(|threads| {
+        // A thread of its own, because a single file can take long too.
+        threads.spawn(move || {
+            let mut wait = 1;
+            while stopped.recv_timeout(Duration::from_secs(wait)) == Err(RecvTimeoutError::Timeout)
+            {
+                eprintln!("Reading logs: {} of {total} files done", done.load(Relaxed));
+                wait = 5;
             }
-            (Ok(()), Err(_)) => {}
-            (Err(e), _) => failed.push((kind, format!("{}: {e}", path.display()))),
+        });
+        // Dropping it stops the thread, also if something below panics.
+        let _stop = stop;
+        for (kind, path) in files {
+            // Taken before reading, so what is written meanwhile is noticed next time.
+            let stamp = fs::metadata(&path).and_then(|m| Ok((m.len(), m.modified()?)));
+            if stamp.as_ref().is_ok_and(|s| seen.get(&path) == Some(s)) {
+                continue;
+            }
+            match (store.import(kind, &path, home.as_deref()), stamp) {
+                (Ok(()), Ok(stamp)) => {
+                    seen.insert(path, stamp);
+                }
+                (Ok(()), Err(_)) => {}
+                (Err(e), _) => failed.push((kind, format!("{}: {e}", path.display()))),
+            }
+            done.fetch_add(1, Relaxed);
         }
-    }
+    });
     (found, failed)
 }
 
