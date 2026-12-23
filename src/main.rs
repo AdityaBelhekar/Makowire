@@ -59,7 +59,11 @@ enum Command {
         out: Option<PathBuf>,
     },
     /// Show what Makowire can and can't see here
-    Sources,
+    Sources {
+        /// Print JSON for other programs
+        #[arg(long)]
+        json: bool,
+    },
     /// Print one session file as events
     Events {
         file: String,
@@ -154,7 +158,7 @@ fn run(command: Command) -> Result<u8> {
         } => scan(since, project.as_deref(), json),
         Command::Watch { events } => watch(events),
         Command::Report { id, json, out } => report(&id, json, out.as_deref()),
-        Command::Sources => sources(),
+        Command::Sources { json } => sources(json),
         Command::Events { file, json } => events(&file, json),
         Command::Suspend { id, reason } => contain(&id, reason.as_deref(), false),
         Command::Stop { id, reason } => contain(&id, reason.as_deref(), true),
@@ -1040,13 +1044,51 @@ fn source_name(id: &str) -> &'static str {
 }
 
 /// Catches up with the logs, then says what can and can't be seen.
-fn sources() -> Result<u8> {
+const GAPS: [&str; 3] = [
+    "Logs deleted before Makowire read them. It only reads while running.",
+    "Actions a tool never wrote to its log, or that someone removed from it.",
+    "Chats in a browser or phone app, and work in cloud sessions.",
+];
+
+fn sources(json: bool) -> Result<u8> {
     let Caught {
         store,
         found,
         failed,
     } = catch_up()?;
+    let code = if failed.is_empty() { 0 } else { 2 };
     let mut out = io::stdout().lock();
+    if json {
+        let mut all = vec![];
+        for kind in SourceKind::ALL {
+            let h = store.health(kind)?;
+            let failed: Vec<_> = failed.iter().filter(|(k, _)| *k == kind).collect();
+            let failed: Vec<_> = failed.iter().map(|(_, what)| what).collect();
+            all.push(serde_json::json!({
+                "id": kind.id(),
+                "name": kind.name(),
+                "found": found.contains(&kind),
+                "last_event": h.last_event,
+                "session_files": h.files,
+                "events_stored": h.events,
+                "records_read": h.stats.records,
+                "records_not_understood": h.stats.not_understood(),
+                "unknown_types": h.stats.unknown,
+                "files_rewritten": h.files_changed,
+                "files_deleted": h.files_gone,
+                "repeated_ids_new_content": h.altered,
+                "sessions": h.sessions,
+                "sessions_permission_unknown": h.sessions_without_permission,
+                "could_not_read": failed,
+            }));
+        }
+        let all = serde_json::json!({
+            "sources": all, "cannot_see": GAPS, "database": store.path.display().to_string(),
+        });
+        writeln!(out, "{}", safe_json(&all.to_string()))?;
+        out.flush()?;
+        return Ok(code);
+    }
     for kind in SourceKind::ALL {
         let h = store.health(kind)?;
         let state = if found.contains(&kind) {
@@ -1102,18 +1144,9 @@ fn sources() -> Result<u8> {
     }
     writeln!(out)?;
     writeln!(out, "What Makowire can't see here:")?;
-    writeln!(
-        out,
-        "  - Logs deleted before Makowire read them. It only reads while running."
-    )?;
-    writeln!(
-        out,
-        "  - Actions a tool never wrote to its log, or that someone removed from it."
-    )?;
-    writeln!(
-        out,
-        "  - Chats in a browser or phone app, and work in cloud sessions."
-    )?;
+    for gap in GAPS {
+        writeln!(out, "  - {gap}")?;
+    }
     writeln!(out)?;
     writeln!(
         out,
@@ -1124,7 +1157,7 @@ fn sources() -> Result<u8> {
         out,
         "Known secret formats are removed first. That does not catch every secret."
     )?;
-    Ok(if failed.is_empty() { 0 } else { 2 })
+    Ok(code)
 }
 
 /// `time` is like 2026-12-23T14:02:31.120Z. Only 14:02:31 is shown.

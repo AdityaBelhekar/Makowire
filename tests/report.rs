@@ -459,3 +459,20 @@ fn demo_shows_every_rule_and_touches_nothing() {
     assert!(text.contains("5 alerts: 3 high, 2 medium"), "{text}");
     assert!(!t.0.join("data").exists());
 }
+
+#[test]
+fn sources_as_json_say_what_is_known_and_missing() {
+    let t = Temp::new("sources");
+    let strange = "{\"type\": \"brand-new\"}\nnot json\n";
+    fs::write(t.log(), session() + strange).unwrap();
+    let all = t.json(&["sources", "--json"]);
+    let claude = &all["sources"][0];
+    assert_eq!(claude["id"], "claude_code", "{all}");
+    assert_eq!(claude["found"], true);
+    assert_eq!(claude["session_files"], 1);
+    assert_eq!(claude["events_stored"], 50);
+    assert_eq!(claude["records_not_understood"], 2);
+    assert_eq!(claude["unknown_types"]["brand-new"], 1);
+    assert_eq!(all["sources"][1]["found"], false);
+    assert_eq!(all["cannot_see"].as_array().unwrap().len(), 3);
+}
