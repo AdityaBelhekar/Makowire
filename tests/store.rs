@@ -434,7 +434,10 @@ fn the_desktop_app_finds_events_by_session_and_text() {
     assert!(store.timeline(shop, "%", 0).unwrap().is_empty());
     assert!(store.timeline(shop, "\\", 0).unwrap().is_empty());
     // Only in the "file_path" of both reads.
-    assert_eq!(kinds(store.timeline(shop, "_", 0).unwrap()), ["read", "read"]);
+    assert_eq!(
+        kinds(store.timeline(shop, "_", 0).unwrap()),
+        ["read", "read"]
+    );
 
     let newest = store.newest().unwrap();
     assert!(store.timeline(None, "", newest).unwrap().is_empty());
