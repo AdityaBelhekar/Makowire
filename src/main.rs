@@ -1,4 +1,5 @@
 use clap::{Parser, Subcommand};
+use makowire::feedback::{self, Answer, Feedback};
 use makowire::process::{self, Proc, State};
 use makowire::redact::redact_event;
 use makowire::report::{Report, describe};
@@ -15,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::mpsc::{RecvTimeoutError, channel};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 /// Shows what AI tools and agents did on this computer, and flags what looks wrong.
 #[derive(Parser)]
@@ -31,7 +32,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Run the rules and print alerts. Exit code: 0 none, 1 alerts, 2 failed
+    /// Print alerts. Exit code: 0 none, 1 alerts, 2 failed
     Scan {
         /// How far back to look: 24h, 30d or all
         #[arg(long, default_value = "7d", value_parser = since)]
@@ -89,7 +90,7 @@ enum Command {
         #[arg(long)]
         reason: Option<String>,
     },
-    /// Mark what an alert is about as normal in its project, or list what is
+    /// Mark an alert's cause as normal in its project, or list what is
     Silence {
         /// The start of an alert's ID. Leave it out to list what is silenced
         id: Option<String>,
@@ -101,6 +102,8 @@ enum Command {
     Purge,
     /// Show a scan of made-up sessions, without touching your own data
     Demo,
+    /// Rate your alerts, and save a file of counts to share
+    Feedback,
 }
 
 /// As SQLite writes it, such as "-7 days". None means everything.
@@ -194,6 +197,7 @@ fn run(command: Command) -> Result<u8> {
         Command::Silence { id: Some(id), undo } => silence(&id, undo),
         Command::Purge => purge(),
         Command::Demo => demo(),
+        Command::Feedback => feedback(),
     }
 }
 
@@ -982,6 +986,104 @@ fn demo() -> Result<u8> {
     // Alerts are what a demo should have, so they are no reason for an exit code.
     show(caught, since("7d")?, None, false)?;
     Ok(0)
+}
+
+/// Asks about each alert. Nothing is sent: the person passes the file on, or doesn't.
+fn feedback() -> Result<u8> {
+    need_person()?;
+    let begun = Instant::now();
+    let Caught {
+        store,
+        found,
+        failed,
+    } = catch_up()?;
+    let mut result = Feedback {
+        seconds: begun.elapsed().as_secs(),
+        ..Default::default()
+    };
+    for kind in SourceKind::ALL {
+        let h = store.health(kind)?;
+        result.sources.push(feedback::Source {
+            name: kind.name(),
+            found: found.contains(&kind),
+            files: h.files,
+            unreadable: failed.iter().filter(|(k, _)| *k == kind).count(),
+            sessions: h.sessions,
+            events: h.events,
+            records: h.stats.records,
+            not_understood: h.stats.not_understood(),
+        });
+    }
+    let mut alerts = store.alerts(None, None)?;
+    let all = alerts.len();
+    alerts.retain(|a| !a.silenced);
+    result.silenced = all - alerts.len();
+
+    println!("You will see your alerts. For each: was it worth seeing?");
+    println!("The file gets only counts. No names, commands or other text from your logs.");
+    println!();
+    let mut go_on = true;
+    for rule in makowire::rules::RULES {
+        let mine: Vec<_> = alerts.iter().filter(|a| a.rule == rule.id).collect();
+        if mine.is_empty() {
+            continue;
+        }
+        let mut answers = feedback::Rule {
+            id: rule.id,
+            alerts: mine.len(),
+            ..Default::default()
+        };
+        let (habit, single): (Vec<_>, Vec<_>) = mine.into_iter().partition(|a| in_group(a));
+        // Five say enough about a rule, and nobody answers fifty.
+        for a in single.into_iter().take(5) {
+            if go_on {
+                print_alert(&mut io::stdout(), &store, a, &[])?;
+                go_on = ask(&mut answers)?;
+            }
+        }
+        if go_on && !habit.is_empty() {
+            let sessions = count(habit.len(), "session");
+            println!("{} {}: {sessions}", mark(rule.severity), rule.title);
+            println!("     Not proven: {}", rule.not_proven);
+            println!();
+            go_on = ask(&mut answers)?;
+        }
+        result.rules.push(answers);
+    }
+
+    let text = result.text();
+    println!("This is the whole file:");
+    println!();
+    print!("{text}");
+    println!();
+    // Digits only, so that Windows accepts it as a file name.
+    let mut now = store.now("+0 days")?;
+    now.retain(|c| c.is_ascii_digit());
+    let path = std::env::current_dir()?.join(format!("makowire-feedback-{now}.txt"));
+    fs::File::create_new(&path)
+        .and_then(|mut f| f.write_all(text.as_bytes()))
+        .map_err(|e| format!("can't save {}: {e}. Copy the text above", path.display()))?;
+    println!("Saved {}", one_line(&path.display().to_string(), 300));
+    println!("Makowire doesn't send it. Read it, then pass it on yourself if you want to.");
+    Ok(0)
+}
+
+/// Returns whether to ask more.
+fn ask(answers: &mut feedback::Rule) -> Result<bool> {
+    loop {
+        print!("Worth seeing?  y = yes, n = no, Enter = not sure, q = stop asking: ");
+        io::stdout().flush()?;
+        let mut typed = String::new();
+        // The input can end, such as when the window is closed.
+        let answer = match io::stdin().read_line(&mut typed)? {
+            0 => Some(Answer::Stop),
+            _ => feedback::answer(&typed),
+        };
+        let Some(answer) = answer else { continue };
+        println!();
+        answers.add(answer);
+        return Ok(answer != Answer::Stop);
+    }
 }
 
 fn report(id: &str, json: bool, out: Option<&Path>) -> Result<u8> {

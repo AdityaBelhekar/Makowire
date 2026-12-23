@@ -1,5 +1,6 @@
 pub mod demo;
 pub mod event;
+pub mod feedback;
 pub mod process;
 pub mod redact;
 pub mod report;

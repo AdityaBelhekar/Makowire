@@ -43,6 +43,7 @@ mako stop <id>       end it for good
 mako silence <id>    mark what caused an alert as normal in that project
 mako sources         what Makowire can and can't see here
 mako purge           erase everything Makowire has stored
+mako feedback        rate your alerts, and save a file with counts only
 ```
 
 The first scan reads all your logs, so it can take from seconds to minutes. Later ones read only what is new.
@@ -117,7 +118,7 @@ Version 0.1 is not released yet. All tests pass on Windows 11 and on Arch Linux 
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Found a security problem? Please follow [SECURITY.md](SECURITY.md) instead of opening an issue.
+See [CONTRIBUTING.md](CONTRIBUTING.md). Want to try Makowire for a few days and say what you think? See [TESTING.md](TESTING.md). Found a security problem? Please follow [SECURITY.md](SECURITY.md) instead of opening an issue.
 
 ## Licence
 

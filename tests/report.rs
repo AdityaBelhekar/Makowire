@@ -395,7 +395,7 @@ fn hiding_and_erasing_need_a_person() {
     let t = Temp::new("person");
     fs::write(t.log(), session()).unwrap();
     let id = alert(&t);
-    for args in [&["silence", &id][..], &["purge"]] {
+    for args in [&["silence", &id][..], &["purge"], &["feedback"]] {
         let (code, text) = t.run(args);
         assert!(code == 2 && text.contains("needs a person"), "{text}");
     }
