@@ -6,7 +6,7 @@
 | Date | 23 December 2026 |
 | First release | 0.1, a command-line app for one computer. 0.2 adds a desktop app |
 | Language | Rust |
-| Code so far | Build steps 1 to 4, 6, 7 and part of 8 (section 16): the Claude Code and Codex readers, storage with secret removal, the five rules, `scan`, `suspend`, `resume` and `stop` for Claude Code, and `watch`, `report`, `silence`, `purge` and `demo`. A first round of tuning is done, on Claude Code only |
+| Code so far | Build steps 1 to 4 and 6 to 8 (section 16): the Claude Code and Codex readers, storage with secret removal, the five rules, `scan`, `suspend`, `resume` and `stop` for Claude Code, and `watch`, `report`, `silence`, `purge`, `demo`, `sources`, and the overview that `mako` shows without a command. A first round of tuning is done, on Claude Code only |
 
 ## 1. What it is
 
@@ -162,7 +162,7 @@ Options: `--undo` for `silence`, `--since 24h|30d|all` and `--project <name>` fo
 | 1 | At least one alert in range that isn't silenced, even if an earlier scan already reported it |
 | 2 | The scan failed or a source couldn't be read. This wins over 1, and any alerts found are still printed |
 
-Records that weren't understood don't change the exit code, but their count is always printed.
+Records that weren't understood don't change the exit code, but their count is always printed. `mako` without a command and `sources` give 2 when a source couldn't be read, and never 1.
 
 `demo` lets anyone try the app, and take screenshots, without exposing real sessions. It writes made-up logs to a temporary folder, reads them the normal way, and deletes them again.
 
@@ -586,7 +586,7 @@ Each step ends with something that runs.
 5. **Tune early. First round done** (section 8). The owner of the logs still has to confirm the labels.
 6. **Codex.** *Done.* The event format fitted with one addition: which shell reads a command (`tool.shell`), because Codex doesn't say it in the tool's name. No rule was changed for Codex. Checked on two real sessions only, both from the VS Code extension with full access.
 7. **Respond. Built**, and tested on harmless dummy processes only. Still to try on a real session: whether it survives a long pause, and what the Claude desktop app does when its session stops answering. `mako` without a command lists running sessions; alerts and source health join it in step 8.
-8. **The rest of the commands.** `watch`, `report`, `silence`, `purge` and `demo` are done. Still to build: `--json` for `sources`, and alerts and source health in `mako` without a command.
+8. **The rest of the commands.** Done: `watch`, `report`, `silence`, `purge`, `demo`, `sources` with `--json`, and alerts and source health in `mako` without a command.
 9. **Finish.** Label alerts again with both sources, meet every line of section 6.5, publish 0.1.
 
 ## 17. Sources
