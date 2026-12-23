@@ -600,7 +600,7 @@ Each step ends with something that runs.
 6. **Codex.** *Done.* The event format fitted with one addition: which shell reads a command (`tool.shell`), because Codex doesn't say it in the tool's name. No rule was changed for Codex. Checked on two real sessions only, both from the VS Code extension with full access.
 7. **Respond. Built**, and tested on harmless dummy processes only. Still to try on a real session: whether it survives a long pause, and what the Claude desktop app does when its session stops answering. `mako` without a command lists running sessions.
 8. **The rest of the commands.** Done: `watch`, `report`, `silence`, `purge`, `demo`, `sources` with `--json`, and alerts and source health in `mako` without a command.
-9. **Finish. Started.** Section 6.5 is met on Windows, and the README is written. The steps that build the downloads are written but have never run. Left: run CI on all three systems, try `suspend` on a real session, search for trademarks, and publish 0.1.
+9. **Finish. Started.** Section 6.5 is met on Windows, all tests pass on Linux too, and the README is written. The steps that build the downloads are written but have never run. Left: run CI on all three systems, try `suspend` on a real session, search for trademarks, and publish 0.1.
 
 ## 17. Sources
 

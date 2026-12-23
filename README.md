@@ -113,7 +113,7 @@ If the database is ever damaged, Makowire tells you and leaves the file alone. R
 
 ## Status
 
-Version 0.1 is not released yet. It has been tested on Windows. Linux and macOS are supported by the code, but the full tests have not run there yet. The log formats it reads are not documented by their makers and can change at any time. `mako sources` shows how many records it did not understand.
+Version 0.1 is not released yet. All tests pass on Windows 11 and on Arch Linux (in WSL). macOS is supported by the code, but the tests have not run there yet. The log formats it reads are not documented by their makers and can change at any time. `mako sources` shows how many records it did not understand.
 
 ## Contributing
 
