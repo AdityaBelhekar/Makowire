@@ -20,7 +20,7 @@ use std::time::{Duration, Instant, SystemTime};
 #[command(
     version,
     bin_name = "mako",
-    after_help = "Without a command, it lists the running sessions."
+    after_help = "Without a command, it shows running sessions, recent alerts and source health."
 )]
 struct Cli {
     #[command(subcommand)]
@@ -121,13 +121,13 @@ fn since(text: &str) -> std::result::Result<Since, String> {
 
 fn main() -> ExitCode {
     let command = Cli::parse().command;
-    let list = command.is_none();
+    let overview_only = command.is_none();
     let result = match command {
-        None => running(),
+        None => overview(),
         Some(command) => run(command),
     };
-    // Every run says so, whatever it was for. Only the list shows it by itself.
-    if !list && let Err(e) = remind() {
+    // Every run says so, whatever it was for. Only the overview shows it by itself.
+    if !overview_only && let Err(e) = remind() {
         eprintln!(
             "mako: can't check for suspended sessions: {}",
             one_line(&e.to_string(), 300)
@@ -170,8 +170,99 @@ fn run(command: Command) -> Result<u8> {
     }
 }
 
+/// What is running, what looked wrong lately, and whether the logs could be read.
+fn overview() -> Result<u8> {
+    let listed = running();
+    // Sessions come first and at once: reading the logs can take a while, or fail.
+    let recent = recent();
+    // Not `println!`, which panics when a pipe such as `| head` is closed.
+    let hint = "Freeze a session: mako suspend <id>    All commands: mako --help";
+    writeln!(io::stdout(), "{hint}")?;
+    remind()?;
+    listed?;
+    recent
+}
+
+/// The alerts of the last 7 days in short, and the health of each source.
+fn recent() -> Result<u8> {
+    let Caught {
+        store,
+        found,
+        failed,
+    } = catch_up()?;
+    let mut alerts = store.alerts(Some(&store.now("-7 days")?), None)?;
+    let all = alerts.len();
+    alerts.retain(|a| !a.silenced);
+    let mut out = io::stdout().lock();
+    writeln!(
+        out,
+        "Last 7 days: {}, {} silenced.",
+        tally(&alerts),
+        all - alerts.len()
+    )?;
+    let (habit, single): (Vec<_>, Vec<_>) = alerts.iter().partition(|a| a.rule == "MW-004");
+    for a in single.iter().take(5) {
+        let Some(rule) = a.rule() else { continue };
+        let project = one_line(a.project.as_deref().unwrap_or("(project unknown)"), 20);
+        let mark = mark(rule.severity);
+        writeln!(out, "  {mark} {}  {project:20}  {}", &a.id[..8], rule.title)?;
+    }
+    if single.len() > 5 {
+        writeln!(out, "       and {} more", single.len() - 5)?;
+    }
+    if let Some(rule) = habit.first().and_then(|a| a.rule()) {
+        let mark = mark(rule.severity);
+        writeln!(out, "  {mark} {} in {} sessions", rule.title, habit.len())?;
+    }
+    if !alerts.is_empty() {
+        writeln!(out, "  Details: mako scan   or   mako report <id>")?;
+    }
+    writeln!(out)?;
+
+    writeln!(out, "Sources:")?;
+    for kind in SourceKind::ALL {
+        if !found.contains(&kind) {
+            writeln!(out, "  {:13} not found", kind.name())?;
+            continue;
+        }
+        let h = store.health(kind)?;
+        let last = match &h.last_event {
+            Some(time) => store.local(time)?,
+            None => "none".into(),
+        };
+        let failed = failed.iter().filter(|(k, _)| *k == kind).count();
+        writeln!(
+            out,
+            "  {:13} last event {}, {} records not understood, {failed} files unreadable",
+            kind.name(),
+            one_line(&last, 30),
+            h.stats.not_understood()
+        )?;
+    }
+    writeln!(out, "  Details, and what can't be seen: mako sources")?;
+    writeln!(out)?;
+    out.flush()?;
+    Ok(if failed.is_empty() { 0 } else { 2 })
+}
+
+fn mark(severity: Severity) -> &'static str {
+    match severity {
+        Severity::High => "[!!]",
+        Severity::Medium => "[! ]",
+    }
+}
+
+fn tally(alerts: &[Alert]) -> String {
+    let count = |s| {
+        let same = |a: &&Alert| a.rule().is_some_and(|r| r.severity == s);
+        alerts.iter().filter(same).count()
+    };
+    let (high, medium) = (count(Severity::High), count(Severity::Medium));
+    format!("{} alerts: {high} high, {medium} medium", alerts.len())
+}
+
 /// Lists the running sessions, with the IDs the other commands take.
-fn running() -> Result<u8> {
+fn running() -> Result<()> {
     let sessions = respond::sessions(std::env::home_dir().as_deref())?;
     let mut out = io::stdout().lock();
     if sessions.is_empty() {
@@ -197,13 +288,8 @@ fn running() -> Result<u8> {
     )?;
     writeln!(out, "can't be listed or suspended.")?;
     writeln!(out)?;
-    writeln!(
-        out,
-        "Freeze one: mako suspend <id>    All commands: mako --help"
-    )?;
     out.flush()?;
-    remind()?;
-    Ok(0)
+    Ok(())
 }
 
 fn short(id: &str) -> String {
@@ -875,10 +961,7 @@ fn running_ids() -> Vec<String> {
 
 fn print_alert(out: &mut impl Write, store: &Store, a: &Alert, running: &[String]) -> Result<()> {
     let Some(rule) = a.rule() else { return Ok(()) };
-    let mark = match rule.severity {
-        Severity::High => "[!!]",
-        Severity::Medium => "[! ]",
-    };
+    let mark = mark(rule.severity);
     writeln!(out, "{mark} {:6}  {}", rule.severity.name(), rule.title)?;
     let times = match a.count {
         1 => String::new(),
@@ -1016,19 +1099,10 @@ fn show(caught: Caught, since: Since, project: Option<&str>, json: bool) -> Resu
         writeln!(out, "     Next: {}", rule.next_step)?;
         writeln!(out)?;
     }
-    let count = |s| {
-        alerts
-            .iter()
-            .filter(|a| a.rule().is_some_and(|r| r.severity == s))
-            .count()
-    };
     writeln!(
         out,
-        "{} alerts: {} high, {} medium. {} records not understood (see: mako sources).",
-        alerts.len(),
-        count(Severity::High),
-        count(Severity::Medium),
-        not_understood
+        "{}. {not_understood} records not understood (see: mako sources).",
+        tally(&alerts)
     )?;
     writeln!(out, "{silenced} more are silenced (see: mako silence).")?;
     for (_, f) in failed.iter().take(5) {

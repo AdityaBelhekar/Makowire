@@ -476,3 +476,56 @@ fn sources_as_json_say_what_is_known_and_missing() {
     assert_eq!(all["sources"][1]["found"], false);
     assert_eq!(all["cannot_see"].as_array().unwrap().len(), 3);
 }
+
+#[test]
+fn without_a_command_it_shows_alerts_and_health() {
+    let t = Temp::new("overview");
+    let (code, text) = t.run(&[]);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("No running Claude Code sessions"), "{text}");
+    assert!(
+        text.contains("0 alerts: 0 high, 0 medium, 0 silenced"),
+        "{text}"
+    );
+    assert!(text.contains("Codex         not found"), "{text}");
+
+    // The samples have a fixed date, which one day is too old for "the last 7 days".
+    let now = Store::open(&t.0.join("data"))
+        .unwrap()
+        .now("-1 hours")
+        .unwrap();
+    let log = shell(1, "rm -rf /opt/old").replace("2026-12-23T14:00:01.000Z", &now);
+    assert!(log.contains(&now));
+    fs::write(t.log(), log + "not json\n").unwrap();
+    let id = alert(&t);
+    // Alerts aren't a failure here. Only `scan` reports them with its exit code.
+    let (code, text) = t.run(&[]);
+    assert_eq!(code, 0, "{text}");
+    assert!(
+        text.contains("1 alerts: 1 high, 0 medium, 0 silenced"),
+        "{text}"
+    );
+    assert!(text.contains(&format!("[!!] {id}  shop-api")), "{text}");
+    assert!(
+        text.contains("1 records not understood, 0 files unreadable"),
+        "{text}"
+    );
+
+    t.silence(&id);
+    let text = t.run(&[]).1;
+    assert!(
+        text.contains("0 alerts: 0 high, 0 medium, 1 silenced"),
+        "{text}"
+    );
+    assert!(!text.contains(&id), "{text}");
+}
+
+#[test]
+fn without_a_command_a_broken_database_still_shows_sessions() {
+    let t = Temp::new("overview-broken");
+    fs::create_dir_all(t.0.join("data")).unwrap();
+    fs::write(t.0.join("data/makowire.db"), "not a database at all").unwrap();
+    let (code, text) = t.run(&[]);
+    assert_eq!(code, 2, "{text}");
+    assert!(text.contains("No running Claude Code sessions"), "{text}");
+}
