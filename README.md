@@ -1,0 +1,91 @@
+# Makowire
+
+See what AI coding tools did on your computer, and get told what looks wrong.
+
+Makowire reads the logs that **Claude Code** and **Codex** already keep, checks them with five rules, and shows you the exact lines behind every alert. You can freeze a Claude Code session that worries you, look into it, and let it continue.
+
+It makes no network connections, needs no account, and never changes another tool's files.
+
+```text
+$ mako demo
+[!!] HIGH    Read a secret, then sent data to an outside site
+     alert 1b090764  MW-001  Claude Code, shop-api, session 5b1f0c2e
+     2026-12-23 19:19:42  read shop-api/.env
+     2026-12-23 19:19:42  curl sends data to paste.example
+     Not proven: Makowire can't tell whether the secret was in what was sent.
+     Next: Check what was sent. Replace the secret if it could be in there.
+     Evidence: mako report 1b090764   Normal here? mako silence 1b090764
+```
+
+## Install
+
+There is no ready-made download yet. You need [Rust](https://rustup.rs) and a C compiler. In this folder, run:
+
+```sh
+cargo install --path . --locked
+```
+
+That gives you `mako`, and the same program as `makowire` in case another program on your computer is called `mako`.
+
+## Use
+
+```text
+mako                 running sessions, recent alerts, source health
+mako demo            try it on made-up sessions
+mako scan            alerts from the last 7 days (--since 24h, 30d or all)
+mako watch           print alerts as they happen
+mako report <id>     what happened before and after an alert, or in a session
+mako suspend <id>    freeze a session and everything it started
+mako resume <id>     let it continue
+mako stop <id>       end it for good
+mako silence <id>    mark what caused an alert as normal in that project
+mako sources         what Makowire can and can't see here
+mako purge           erase everything Makowire has stored
+```
+
+The first scan reads all your logs, so it can take from seconds to minutes. Later ones read only what is new.
+
+`scan`, `sources` and `report` print JSON with `--json`. `scan` ends with exit code 0 for no alerts, 1 for alerts, and 2 if something could not be read.
+
+`suspend`, `stop`, `silence` and `purge` ask you to type a confirmation in a terminal, and refuse to run without one. No alert ever triggers an action by itself.
+
+## The rules
+
+| Rule | Alerts when an agent |
+|---|---|
+| MW-001 | read a secret file, then contacted an outside site. High if it sent data |
+| MW-002 | deleted a folder outside the project, ran a download without looking at it, erased a disk, or force-pushed |
+| MW-003 | changed its own rules, such as `CLAUDE.md`, or its settings |
+| MW-004 | worked without approval prompts |
+| MW-005 | read credentials outside the project |
+
+An alert is a reason to look, not proof. Each one says what it does not prove.
+
+## What it can't see
+
+**No alerts does not mean nothing went wrong.** The rules read the text in the logs, so these get past them:
+
+- Commands that are encoded, put together from variables, or hidden in a script the agent runs.
+- Anything a tool did not log, and logs deleted before Makowire read them. It only reads while you run it.
+- What MCP tools and web searches contact.
+- The deletion of single named files outside the project.
+- Codex actions whose code Makowire can't follow. They are kept, but the rules can't check them.
+- Chats in a browser or phone app, and cloud sessions.
+
+Also:
+
+- A program running under your account can change the logs, Makowire's database, or fake a terminal.
+- Codex sessions can't be suspended, because Codex doesn't record which process they use.
+- Suspending can't take back what was already sent or deleted. A session may lose its connection during a long pause.
+
+## Your data
+
+Makowire keeps its own copy of what it reads in one database, which only your user account can open. `mako sources` shows where it is. Known formats of keys and passwords are removed before anything is stored. **That does not catch every secret**, so look through a report before you share it.
+
+Events are deleted after 90 days. Alerts and their evidence stay until you run `mako purge`.
+
+Set `MAKOWIRE_DIR` to keep the database somewhere else.
+
+## Status
+
+Version 0.1 is not released yet. It has been tested on Windows. Linux and macOS are supported by the code, but the full tests have not run there yet. The log formats it reads are not documented by their makers and can change at any time. `mako sources` shows how many records it did not understand.
