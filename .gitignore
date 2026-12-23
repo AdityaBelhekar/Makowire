@@ -1,0 +1,8 @@
+/target
+
+# Never commit real logs or Makowire's own data. Hand-made samples only.
+*.jsonl
+*.jsonl.zst
+*.db
+*.db-*
+!/tests/samples/**
