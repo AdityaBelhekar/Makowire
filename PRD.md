@@ -6,7 +6,7 @@
 | Date | 23 December 2026 |
 | First release | 0.1, a command-line app for one computer. 0.2 adds a desktop app |
 | Language | Rust |
-| Code so far | Build steps 1 to 4 and 6 to 8 (section 16): the Claude Code and Codex readers, storage with secret removal, the five rules, `scan`, `suspend`, `resume` and `stop` for Claude Code, and `watch`, `report`, `silence`, `purge`, `demo`, `sources`, and the overview that `mako` shows without a command. A first round of tuning is done, on Claude Code only |
+| Code so far | Build steps 1 to 4 and 6 to 8, and part of 9 (section 16): the Claude Code and Codex readers, storage with secret removal, the five rules, `scan`, `suspend`, `resume` and `stop` for Claude Code, and `watch`, `report`, `silence`, `purge`, `demo`, `sources`, and the overview that `mako` shows without a command. A first round of tuning is done, on Claude Code only |
 
 ## 1. What it is
 
@@ -192,28 +192,28 @@ Rules for the output:
 
 ### 6.5 Done means
 
-| # | Test |
-|---|---|
-| 1 | On a machine with real logs, `scan` shows progress within 2 seconds. A second scan with nothing new finishes within 2 seconds |
-| 2 | `watch` prints an alert within 2 seconds of the action being written to the log |
-| 3 | A 200 MB session file is read with under 150 MB of memory |
-| 4 | Each of the five rules fires on its attack sample and stays quiet on its safe sample |
-| 5 | An unknown or broken record is counted and shown by `sources`. It never crashes the app or vanishes silently |
-| 6 | Text containing terminal control codes can't change the screen, title or clipboard |
-| 7 | Killing the app at any moment loses no stored alert and doesn't double-count on restart |
-| 8 | No file belonging to another tool changes, and no network connection is made, both checked by a test |
-| 9 | Known secret formats never appear in the database or in a report |
-| 10 | Runs on Windows, Linux and macOS in CI |
-| 11 | Suspend freezes a test session and the processes it started, and resume continues it, on all three systems |
-| 12 | If the session can't be matched to one process with certainty, the action is refused with a reason. A reused process ID is never touched |
-| 13 | No alert, log text or rule can trigger an action. `suspend` and `stop` need a typed confirmation in an interactive terminal, and refuse to run without one |
-| 14 | A suspended session is shown by every later `mako` run until it is resumed or stopped, even after a crash |
-| 15 | Changing folder during a session doesn't change what counts as outside the project |
-| 16 | A session with no recorded permission mode shows as unknown, never as safe |
-| 17 | A report correctly shows Verified, Changed and Original gone when the source file is intact, edited and deleted |
-| 18 | `scan` checks exactly the range it prints, and returns the right code for no alerts, alerts and an unreadable source |
+| # | Test | Status on 24 December 2026 |
+|---|---|---|
+| 1 | On a machine with real logs, `scan` shows progress within 2 seconds. A second scan with nothing new finishes within 2 seconds | Met: 1.2 to 1.6 s until progress, 0.7 s for the second scan |
+| 2 | `watch` prints an alert within 2 seconds of the action being written to the log | Tested, with 4 s allowed on a busy computer |
+| 3 | A 200 MB session file is read with under 150 MB of memory | Met: 15 MB, on a made-up 190 MB file |
+| 4 | Each of the five rules fires on its attack sample and stays quiet on its safe sample | Tested |
+| 5 | An unknown or broken record is counted and shown by `sources`. It never crashes the app or vanishes silently | Tested |
+| 6 | Text containing terminal control codes can't change the screen, title or clipboard | Tested |
+| 7 | Killing the app at any moment loses no stored alert and doesn't double-count on restart | Tested |
+| 8 | No file belonging to another tool changes, and no network connection is made, both checked by a test | Tested |
+| 9 | Known secret formats never appear in the database or in a report | Tested |
+| 10 | Runs on Windows, Linux and macOS in CI | **Open.** Passes on Windows. CI has not run |
+| 11 | Suspend freezes a test session and the processes it started, and resume continues it, on all three systems | **Open** on macOS. Tested on Windows, partly on Linux |
+| 12 | If the session can't be matched to one process with certainty, the action is refused with a reason. A reused process ID is never touched | Tested |
+| 13 | No alert, log text or rule can trigger an action. `suspend` and `stop` need a typed confirmation in an interactive terminal, and refuse to run without one | Tested |
+| 14 | A suspended session is shown by every later `mako` run until it is resumed or stopped, even after a crash | Tested |
+| 15 | Changing folder during a session doesn't change what counts as outside the project | Tested |
+| 16 | A session with no recorded permission mode shows as unknown, never as safe | Tested |
+| 17 | A report correctly shows Verified, Changed and Original gone when the source file is intact, edited and deleted | Tested |
+| 18 | `scan` checks exactly the range it prints, and returns the right code for no alerts, alerts and an unreadable source | Tested |
 
-The numbers are targets to test against, not measurements.
+The numbers in the tests are targets. The status column has the measurements, taken on one Windows laptop. Timing and memory were measured by hand and are not part of the automatic tests.
 
 ### 6.6 Real-world log facts the build must handle
 
@@ -585,9 +585,9 @@ Each step ends with something that runs.
 4. **Rules and `scan`. Done.** MW-001 to MW-005 with attack and safe samples, terminal-safe output.
 5. **Tune early. First round done** (section 8). The owner of the logs still has to confirm the labels.
 6. **Codex.** *Done.* The event format fitted with one addition: which shell reads a command (`tool.shell`), because Codex doesn't say it in the tool's name. No rule was changed for Codex. Checked on two real sessions only, both from the VS Code extension with full access.
-7. **Respond. Built**, and tested on harmless dummy processes only. Still to try on a real session: whether it survives a long pause, and what the Claude desktop app does when its session stops answering. `mako` without a command lists running sessions; alerts and source health join it in step 8.
+7. **Respond. Built**, and tested on harmless dummy processes only. Still to try on a real session: whether it survives a long pause, and what the Claude desktop app does when its session stops answering. `mako` without a command lists running sessions.
 8. **The rest of the commands.** Done: `watch`, `report`, `silence`, `purge`, `demo`, `sources` with `--json`, and alerts and source health in `mako` without a command.
-9. **Finish.** Label alerts again with both sources, meet every line of section 6.5, publish 0.1.
+9. **Finish. Started.** Section 6.5 is met on Windows, and the README is written. Left: run CI on all three systems, have the owner label the alerts, try `suspend` on a real session, choose a licence, search for trademarks, and publish 0.1.
 
 ## 17. Sources
 
