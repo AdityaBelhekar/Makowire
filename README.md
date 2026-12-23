@@ -65,7 +65,7 @@ An alert is a reason to look, not proof. Each one says what it does not prove.
 
 **No alerts does not mean nothing went wrong.** The rules read the text in the logs, so these get past them:
 
-- Commands that are encoded, put together from variables, or hidden in a script the agent runs.
+- Commands that are encoded, put together from variables, nested very deeply, or hidden in a script the agent runs.
 - Anything a tool did not log, and logs deleted before Makowire read them. It only reads while you run it.
 - What MCP tools and web searches contact.
 - The deletion of single named files outside the project.
@@ -85,6 +85,8 @@ Makowire keeps its own copy of what it reads in one database, which only your us
 Events are deleted after 90 days. Alerts and their evidence stay until you run `mako purge`.
 
 Set `MAKOWIRE_DIR` to keep the database somewhere else.
+
+If the database is ever damaged, Makowire tells you and leaves the file alone. Rename it and scan again.
 
 ## Status
 

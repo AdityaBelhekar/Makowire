@@ -146,9 +146,34 @@ fn main() -> ExitCode {
         }
         Err(e) => {
             eprintln!("mako: {}", one_line(&e.to_string(), 300));
+            if is_damaged(e.as_ref()) {
+                explain_damage();
+            }
             ExitCode::from(2)
         }
     }
+}
+
+fn is_damaged(e: &(dyn std::error::Error + 'static)) -> bool {
+    use rusqlite::ErrorCode::{DatabaseCorrupt, NotADatabase};
+    let code = e
+        .downcast_ref::<rusqlite::Error>()
+        .and_then(rusqlite::Error::sqlite_error_code);
+    matches!(code, Some(DatabaseCorrupt | NotADatabase))
+}
+
+/// Makowire doesn't replace the file by itself, because it may hold the only record of
+/// a suspended session.
+fn explain_damage() {
+    let Ok(dir) = default_dir() else { return };
+    let file = one_line(&dir.join("makowire.db").display().to_string(), 300);
+    eprintln!();
+    eprintln!("Makowire's own database is damaged. The logs of your AI tools are not in it.");
+    eprintln!("  1. Rename this file, so that Makowire starts a new one:");
+    eprintln!("     {file}");
+    eprintln!("  2. Read the logs that still exist again:   mako scan --since all");
+    eprintln!("Lost with it: silenced causes, events of deleted logs, and the record of");
+    eprintln!("suspended sessions. Makowire can't resume a session without that record.");
 }
 
 fn run(command: Command) -> Result<u8> {

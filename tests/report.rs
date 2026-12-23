@@ -745,3 +745,30 @@ fn has_nothing_to_connect_with() {
         }
     }
 }
+
+#[test]
+fn a_damaged_database_says_what_to_do_and_can_be_replaced() {
+    let t = Temp::new("damaged");
+    fs::create_dir_all(t.log().parent().unwrap()).unwrap();
+    fs::write(t.log(), include_bytes!("samples/claude_code/basic.jsonl")).unwrap();
+    let scan = ["scan", "--since", "all"];
+    let before = t.run(&scan);
+    assert_ne!(before.0, 2, "{}", before.1);
+
+    let file = t.0.join("data/makowire.db");
+    let mut bytes = fs::read(&file).unwrap();
+    bytes[4096..].fill(0x5A);
+    for damaged in [bytes, b"not a database".repeat(500)] {
+        fs::write(&file, &damaged).unwrap();
+        for args in [&scan[..], &[], &["sources"], &["report", "abcd"]] {
+            let (code, text) = t.run(args);
+            assert_eq!(code, 2, "{args:?}: {text}");
+            assert!(text.contains("Rename this file"), "{args:?}: {text}");
+            assert!(text.contains("makowire.db"), "{args:?}: {text}");
+        }
+        // The user decides what happens to it.
+        assert_eq!(fs::read(&file).unwrap(), damaged);
+        fs::rename(&file, t.0.join("data/old.db")).unwrap();
+        assert_eq!(t.run(&scan), before);
+    }
+}
