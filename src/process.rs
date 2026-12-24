@@ -5,13 +5,14 @@
 
 use serde::{Deserialize, Serialize};
 use std::io;
+use std::time::SystemTime;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Proc {
     pub pid: u32,
     pub parent: u32,
-    /// Windows: 100 ns steps since 1601, exact. Elsewhere: seconds since 1970, which
-    /// `ps` can only give to within a second or two.
+    /// Windows: 100 ns steps since 1601, exact. Elsewhere as `now` counts, which `ps` can
+    /// only give to within a second or two.
     pub start: u64,
     pub name: String,
 }
@@ -28,6 +29,24 @@ pub enum Act {
     Freeze,
     Continue,
     End,
+}
+
+/// Seconds since the computer started on Linux, and since 1970 on macOS. Linux only knows how
+/// long a program has been running. Counted back from the clock, that would change when the
+/// clock is corrected, and a frozen program would not be found again.
+pub fn now() -> io::Result<u64> {
+    if cfg!(target_os = "linux") {
+        let up = std::fs::read_to_string("/proc/uptime")?;
+        let seconds = up.split('.').next().and_then(|s| s.parse().ok());
+        return seconds.ok_or_else(|| io::Error::other("can't read /proc/uptime"));
+    }
+    clock()
+}
+
+/// Seconds since 1970.
+pub fn clock() -> io::Result<u64> {
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+    Ok(now.map_err(io::Error::other)?.as_secs())
 }
 
 /// Two readings of one start time are always closer than this.
@@ -224,7 +243,6 @@ mod os {
 mod os {
     use super::*;
     use std::process::Command;
-    use std::time::SystemTime;
 
     /// Every process, and whether it is stopped. Ended ones that wait for their parent
     /// to notice are left out.
@@ -239,10 +257,7 @@ mod os {
         if !out.status.success() {
             return Err(io::Error::other("ps failed"));
         }
-        let now = SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .map_err(io::Error::other)?
-            .as_secs();
+        let now = now()?;
         Ok(String::from_utf8_lossy(&out.stdout)
             .lines()
             .filter_map(|l| parse(l, now))

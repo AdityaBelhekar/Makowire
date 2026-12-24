@@ -2,7 +2,7 @@
 
 The part about a version becomes the text of its release on GitHub.
 
-## 0.2.0-beta.1
+## 0.2.0-beta.2
 
 A test version of the desktop app. Please try it and say what breaks. The finished version for the command line is still [0.1.0](https://github.com/AdityaBelhekar/Makowire/releases/tag/v0.1.0), and `mako` is in this version too, with the same rules.
 
@@ -12,6 +12,10 @@ A test version of the desktop app. Please try it and say what breaks. The finish
 - Freezes, resumes or ends a running Claude Code session. A window asks you before it freezes or ends one, and Enter alone never says yes.
 - Saves a report, marks what is normal in a project, and notifies you about new alerts while it's open.
 - Uses the same database as `mako`.
+
+**Fixed since 0.1.0**
+
+- On Linux, `mako resume` could not find a frozen session after the computer's clock was corrected, such as after sleep. If you froze a session with 0.1.0 on Linux, resume it before you update.
 
 **Install the app**
 

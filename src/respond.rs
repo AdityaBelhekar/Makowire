@@ -108,8 +108,12 @@ fn matches(v: &Value, p: &Proc) -> Result<(), &'static str> {
     }
     // The session notes the time just after its process starts. Any process that got
     // the ID later must have started after that.
+    let (Ok(now), Ok(clock)) = (process::now(), process::clock()) else {
+        return Err("this computer doesn't say what time it is");
+    };
+    let noted = |ms: u64| now.saturating_sub(clock.saturating_sub(ms / 1000));
     match v["startedAt"].as_u64() {
-        Some(ms) if p.start <= ms / 1000 + 2 => Ok(()),
+        Some(ms) if p.start <= noted(ms) + 2 => Ok(()),
         Some(_) => Err(REUSED),
         None => Err("Claude Code didn't record when its process started"),
     }

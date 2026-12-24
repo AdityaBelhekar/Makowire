@@ -71,6 +71,10 @@ impl Dummy {
         let read = |l: u32| fs::read_to_string(self.dir.join(l.to_string())).unwrap_or_default();
         (0..3).map(read).collect()
     }
+    /// A busy computer can hold all of them up for a moment, so this looks again.
+    fn all_move(&self) {
+        wait(|| self.moving() == [true; 3]);
+    }
     /// Which of the three are still counting.
     fn moving(&self) -> Vec<bool> {
         let before = self.counts();
@@ -107,7 +111,7 @@ fn ignore(_: &[Proc]) -> io::Result<()> {
 fn suspend_freezes_everything_and_resume_continues_it() {
     let d = Dummy::new("suspend");
     let roots = [d.root.clone()];
-    assert_eq!(d.moving(), [true; 3]);
+    d.all_move();
 
     let mut saved = vec![];
     let report = suspend(&roots, |known| {
@@ -127,7 +131,19 @@ fn suspend_freezes_everything_and_resume_continues_it() {
     suspend(&roots, ignore).unwrap();
     let report = resume(&saved).unwrap();
     assert!(report.failed.is_empty(), "{:?}", report.failed);
-    assert_eq!(d.moving(), [true; 3]);
+    assert_eq!(report.done.len(), saved.len());
+    d.all_move();
+}
+
+/// A start time counted back from the clock changes when the clock is corrected, such as after
+/// a laptop slept. Then a frozen program could not be found again.
+#[test]
+#[cfg(target_os = "linux")]
+fn start_times_do_not_depend_on_the_clock() {
+    let d = Dummy::new("clock");
+    let up = fs::read_to_string("/proc/uptime").unwrap();
+    let up: f64 = up.split(' ').next().unwrap().parse().unwrap();
+    assert!((d.root.start as f64 - up).abs() < 30.0, "{:?}", d.root);
 }
 
 #[test]
@@ -158,7 +174,7 @@ fn a_reused_id_is_never_touched() {
         assert!(process::act(&other, act).is_err());
     }
     assert_eq!(process::states(&[other.clone()]).unwrap(), [State::Gone]);
-    assert_eq!(d.moving(), [true; 3]);
+    d.all_move();
 }
 
 #[test]
@@ -174,7 +190,7 @@ fn finds_a_session_only_when_certain() {
     let started = if cfg!(windows) {
         1
     } else {
-        d.root.start * 1000
+        process::clock().unwrap() * 1000
     };
     let good = serde_json::json!({"pid": d.root.pid, "sessionId": "s1", "cwd": "/home/sam/shop-api",
         "procStart": d.root.start.to_string(), "startedAt": started, "status": "busy"});
@@ -213,7 +229,7 @@ fn commands_refuse_without_a_person_and_keep_reminding() {
     let started = if cfg!(windows) {
         1
     } else {
-        d.root.start * 1000
+        process::clock().unwrap() * 1000
     };
     let session = serde_json::json!({"pid": d.root.pid, "sessionId": "abcd-1234", "cwd": "/x/shop-api",
         "procStart": d.root.start.to_string(), "startedAt": started, "status": "busy"});
@@ -247,7 +263,7 @@ fn commands_refuse_without_a_person_and_keep_reminding() {
         let (code, text) = mako(&[action, "abcd"]);
         assert!(code == 2 && text.contains("needs a person"), "{text}");
     }
-    assert_eq!(d.moving(), [true; 3]);
+    d.all_move();
 
     // As if Makowire had crashed right after freezing: the note still says "started".
     let family = d.family();
@@ -267,7 +283,7 @@ fn commands_refuse_without_a_person_and_keep_reminding() {
     assert_eq!(mako(&["resume", "abc"]).0, 2, "too short to be sure");
     let (code, text) = mako(&["resume", "abcd"]);
     assert!(code == 0 && text.contains("Resumed"), "{text}");
-    assert_eq!(d.moving(), [true; 3]);
+    d.all_move();
     assert!(!mako(&["sources"]).1.contains("SUSPENDED"));
 }
 
