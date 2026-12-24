@@ -46,7 +46,8 @@ button { cursor: pointer; }
 #top { display: flex; align-items: center; gap: 32px; padding: 12px 24px 4px; background: var(--back); color: var(--on-back); }
 #top :focus-visible { outline-color: #fff; }
 #top h1 { display: flex; align-items: center; gap: 10px; font-size: 22px; }
-.mark { width: 26px; height: 21px; background: currentColor; clip-path: var(--fin); }
+.mark { width: 32px; height: 25px; border-bottom: 3px solid #7aa2ff; border-radius: 1.5px; }
+.mark::before { content: ""; display: block; width: 26px; height: 21px; margin: 1px auto 0; background: currentColor; clip-path: var(--fin); }
 #places { display: flex; gap: 4px; }
 #places button { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 14px; border: 0; border-radius: 6px; background: none; color: var(--on-back-quiet); }
 #places button:hover { color: var(--on-back); }
