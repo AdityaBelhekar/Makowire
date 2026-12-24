@@ -15,6 +15,8 @@
 </nav>
 <main>
   <p id="notice" role="status" hidden></p>
+  <div id="suspended" role="status"></div>
+  <div id="said" role="status" hidden></div>
   <section id="alerts" aria-label="Alerts">
     <div class="list">
       <header>
@@ -22,7 +24,7 @@
         <label>Show <select id="since"><option value="-7 days">the last 7 days</option><option value="-30 days">the last 30 days</option><option value="">everything</option></select></label>
       </header>
       <div id="alert-list"></div>
-      <p id="silenced" class="quiet"></p>
+      <details id="silenced"><summary></summary><ul></ul></details>
     </div>
     <article id="alert" aria-label="The chosen alert"></article>
   </section>
@@ -31,6 +33,7 @@
       <h2 id="activity-title"></h2>
       <p id="activity-about" class="quiet"></p>
       <input id="search" type="search" placeholder="Search commands, files and text" aria-label="Search" spellcheck="false">
+      <div id="session-buttons" class="buttons"></div>
       <div id="kinds" role="group" aria-label="Kinds to show"></div>
     </header>
     <div id="line">
@@ -42,5 +45,11 @@
   </section>
   <section id="sources" aria-label="What it sees" hidden></section>
 </main>
+<dialog id="report" aria-labelledby="report-title">
+  <h2 id="report-title">Report</h2>
+  <p>It can hold private work, and secrets that Makowire didn't recognise. Look through it before you share it.</p>
+  <pre id="report-text" tabindex="0"></pre>
+  <div class="buttons"><button type="button" id="report-save">Save as a file</button><button type="button" id="report-close">Close</button></div>
+</dialog>
 </body>
 </html>

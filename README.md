@@ -114,7 +114,7 @@ If the database is ever damaged, Makowire tells you and leaves the file alone. R
 
 ## Desktop app (early)
 
-The next version has a window: alerts, a searchable timeline of every session, and what Makowire can and can't see. It uses the same rules and database as the command line. It is not finished: to suspend a session, silence an alert or save a report, use `mako`. Only tried on Windows so far.
+The next version has a window: alerts, a searchable timeline of every session, and what Makowire can and can't see. It uses the same rules and database as the command line. You can suspend, resume or end a session, mark an alert as normal, and save a report. Before it suspends, ends or hides something, it asks in a window of the system itself. It is not finished, and only tried on Windows so far.
 
 ```
 cd app

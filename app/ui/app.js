@@ -47,8 +47,9 @@ const kindOf = (kind) => {
   return i < 0 ? KINDS.length - 1 : i;
 };
 
-let data = { alerts: [], sessions: [], silenced: 0 };
-let running = new Map();
+let data = { alerts: [], sessions: [], hidden: 0, silences: [] };
+let running = new Map(); // session -> { state, why }
+let suspended = []; // by Makowire, or let go by something else
 let place = "alerts"; // alerts, activity or sources
 let session = null; // null is all of them
 let chosenAlert = null;
@@ -84,12 +85,12 @@ function drawSide() {
     button("all", place === "activity" && session === null, () => show("activity"), "All activity"),
     button("sources", place === "sources", () => show("sources"), "What it can see"),
   );
-  const live = (s) => (running.has(s.id) ? 0 : 1);
+  const live = (s) => (stateOf(s.id) ? 0 : 1);
   const sessions = [...data.sessions].filter((s) => s.id).sort((a, b) => live(a) - live(b));
   fill(
     $("sessions"),
     ...sessions.map((s) => {
-      const when = { running: "Running now", suspended: "Suspended" }[running.get(s.id)] ?? s.last.slice(0, 16);
+      const when = { running: "Running now", unmatched: "Running now", suspended: "Suspended", frozen: "Frozen" }[stateOf(s.id)] ?? s.last.slice(0, 16);
       return button(
         s.id,
         place === "activity" && session === s.id,
@@ -130,7 +131,11 @@ function drawAlerts() {
       return b;
     }),
   );
-  $("silenced").textContent = data.silenced ? `${plural(data.silenced, "silenced alert")} hidden.` : "";
+  $("silenced").hidden = !data.silences.length;
+  $("silenced").querySelector("summary").textContent = `Marked as normal: ${data.silences.length}. Alerts hidden now: ${data.hidden}.`;
+  fill($("silenced").querySelector("ul"), ...data.silences.map((s) =>
+    el("li", {}, el("span", {}, `${s.project}: ${s.what}`),
+      el("span", { className: "buttons" }, button(s.id, false, () => act("unsilence", { id: s.id }), "Show again")))));
   drawAlert(list.find((e) => e.key === chosenAlert)?.alerts);
 }
 
@@ -153,7 +158,9 @@ function drawAlert(alerts) {
       el("p", { className: a.severity }, severity, `, in ${plural(alerts.length, "session")}. Often normal, so they share one entry.`),
       el("h3", {}, "Where"),
       el("div", { className: "rows" }, ...alerts.map((x) =>
-        button(x.id, false, () => jump(x, x.events[0]), el("span", {}, x.last.slice(0, 16)), el("span", {}, `${x.project}, ${x.source}`)))),
+        el("div", { className: "buttons" },
+          button(x.id, false, () => jump(x, x.events[0]), el("span", {}, x.last.slice(0, 16)), el("span", {}, `${x.project}, ${x.source}`)),
+          button(`silence-${x.id}`, false, () => act("silence", { id: x.id }), "Treat as normal")))),
     );
   } else {
     const times = a.count > 1 ? `, ${a.count.toLocaleString()} times` : "";
@@ -169,10 +176,6 @@ function drawAlert(alerts) {
       })),
     );
   }
-  const id = a.id.slice(0, 8);
-  const commands = [["Save a report", `mako report ${id} --out report.md`], ["Mark as normal here", `mako silence ${id}`]];
-  if (running.get(a.session) === "running") commands.unshift(["Freeze this session", `mako suspend ${a.session.slice(0, 8)}`]);
-  if (running.get(a.session) === "suspended") commands.unshift(["Let it continue", `mako resume ${a.session.slice(0, 8)}`]);
   fill(
     $("alert"),
     ...head,
@@ -181,8 +184,10 @@ function drawAlert(alerts) {
     el("h3", {}, "What to do next"),
     el("p", {}, a.next_step),
     ...(alerts.length > 1 ? [] : [
-      el("h3", {}, "In a terminal"),
-      el("div", { className: "commands" }, ...commands.flatMap(([what, c]) => [el("span", {}, what), el("code", {}, c)])),
+      el("div", { className: "buttons" },
+        button("report", false, () => openReport(a.id), "Report"),
+        button("silence", false, () => act("silence", { id: a.id }), "Treat as normal"),
+        ...sessionButtons(a.session)),
     ]),
   );
 }
@@ -198,6 +203,71 @@ async function jump(alert, evidence) {
   const at = evidence ? shown.findIndex((i) => all[i][0] === evidence.n) : -1;
   if (at >= 0) choose(at, "center");
 }
+
+// ---- Acting. Rust asks the person in a window of the system before it does anything.
+
+const stateOf = (id) => (suspended.some((s) => s.id === id && s.frozen) ? "suspended" : running.get(id)?.state);
+
+function sessionButtons(id) {
+  const state = stateOf(id);
+  const suspend = () => button("suspend", false, () => act("contain", { id, end: false }), "Suspend session");
+  const resume = () => button("resume", false, () => act("resume", { id }), "Resume session");
+  const stop = button("stop", false, () => act("contain", { id, end: true }), "End session");
+  stop.className = "danger";
+  if (state === "running") return [suspend(), stop];
+  if (state === "suspended") return [resume(), stop];
+  if (state === "frozen") return [stop, el("span", { className: "quiet" }, "Something other than Makowire froze this session.")];
+  if (state === "unmatched") return [el("span", { className: "quiet" }, `It can't be suspended: ${running.get(id).why}.`)];
+  return [];
+}
+
+function say(text, bad = false) {
+  $("said").hidden = !text;
+  $("said").className = bad ? "problem" : "";
+  $("said").replaceChildren(el("span", {}, text ?? ""), el("button", { type: "button", onclick: () => say(null) }, "Close"));
+}
+
+let acting = false;
+async function act(command, args) {
+  if (acting) return;
+  acting = true;
+  say(null);
+  try {
+    const text = await ask(command, args);
+    if (text) say(text, text.startsWith("NOT FULLY"));
+  } catch (e) {
+    say(String(e), true);
+  }
+  acting = false;
+  before = "";
+  await pulse().then(refresh).catch(problem);
+}
+
+function drawSuspended() {
+  fill($("suspended"), ...suspended.map((s) => {
+    const part = s.running ? ` But ${s.running} of its processes are running.` : "";
+    const text = s.frozen
+      ? `${s.project} is suspended since ${s.since.slice(0, 16)}.${part}`
+      : `${s.project} was suspended at ${s.since.slice(0, 16)}, but is running again. Something other than Makowire let it continue.`;
+    const resume = button(`resume-${s.id}`, false, () => act("resume", { id: s.id }), "Resume session");
+    return el("div", { className: "buttons" }, el("span", {}, text), s.frozen ? resume : null);
+  }));
+}
+
+async function openReport(id) {
+  try {
+    $("report-text").textContent = await ask("report", { id });
+    $("report").showModal();
+    $("report-text").scrollTop = 0;
+  } catch (e) {
+    say(String(e), true);
+  }
+}
+$("report-close").onclick = () => $("report").close();
+$("report-save").onclick = async () => {
+  await act("save_report");
+  if (!$("said").hidden) $("report").close();
+};
 
 // ---- Timeline
 
@@ -247,9 +317,15 @@ function sift() {
   $("activity-about").textContent =
     (s ? `${s.source}, session ${session.slice(0, 8)}, ` : "") +
     (shown.length === all.length ? plural(all.length, "event") : `${shown.length.toLocaleString()} of ${plural(all.length, "event")}`);
+  drawButtons();
   $("nothing").hidden = shown.length > 0;
   $("nothing").textContent = !ready && !all.length ? "Reading your logs. Events appear here as they are found."
     : $("search").value ? `Nothing here contains “${$("search").value.trim()}”.` : "No events to show.";
+}
+
+function drawButtons() {
+  const known = session !== null && data.sessions.some((s) => s.id === session);
+  fill($("session-buttons"), ...(known ? [button("report", false, () => openReport(session), "Report"), ...sessionButtons(session)] : []));
 }
 
 function draw() {
@@ -430,12 +506,23 @@ async function refresh() {
   if (place === "sources") drawSources();
 }
 
+async function pulse() {
+  const p = await ask("pulse");
+  const was = JSON.stringify([[...running], suspended]);
+  running = new Map(p.running.map((r) => [r.id, r]));
+  suspended = p.suspended;
+  if (was !== JSON.stringify([[...running], suspended])) {
+    drawSuspended();
+    drawSide();
+    drawAlerts();
+    drawButtons();
+  }
+  return p;
+}
+
 async function tick() {
   try {
-    const p = await ask("pulse");
-    const now = new Map(p.running.map((r) => [r.id, r.state]));
-    const changed = JSON.stringify([...now]) !== JSON.stringify([...running]);
-    running = now;
+    const p = await pulse();
     const done = p.rounds > 0;
     const first = done && !ready;
     ready ||= done;
@@ -450,7 +537,7 @@ async function tick() {
       if (first) before = "";
       await refresh();
       if (place === "activity") await more();
-    } else if (changed) { drawSide(); drawAlerts(); }
+    }
   } catch (e) {
     problem(e);
   }

@@ -1,0 +1,92 @@
+//! Asks the person, in a window of the system that the page can neither fill in nor press.
+
+use makowire::store::Result;
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Manager};
+
+/// True only if the person pressed the button `yes`. Closing the window means no.
+pub fn ask(handle: &AppHandle, title: &str, text: &str, yes: &str) -> Result<bool> {
+    let begun = Instant::now();
+    let agreed = show(handle, title, text, yes)?;
+    // Such as when a key is still held down from pressing the button in the page.
+    if agreed && begun.elapsed() < Duration::from_millis(500) {
+        return Err("That was answered before it could be read, so nothing was done.".into());
+    }
+    Ok(agreed)
+}
+
+/// Not with the dialog library: there, a stray Enter means yes, because `yes` comes first.
+#[cfg(windows)]
+fn show(handle: &AppHandle, title: &str, text: &str, yes: &str) -> Result<bool> {
+    use windows_sys::Win32::UI::Controls::{
+        TASKDIALOG_BUTTON, TASKDIALOGCONFIG, TASKDIALOGCONFIG_0, TD_WARNING_ICON,
+        TDF_ALLOW_DIALOG_CANCELLATION, TDF_POSITION_RELATIVE_TO_WINDOW, TDF_SIZE_TO_CONTENT,
+        TaskDialogIndirect,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::IDCANCEL;
+    const YES: i32 = 1000;
+
+    let wide = |s: &str| -> Vec<u16> { s.encode_utf16().chain([0]).collect() };
+    let (name, title, text) = (wide("Makowire"), wide(title), wide(text));
+    let (yes, no) = (wide(yes), wide("Cancel"));
+    let button = |id, text: &[u16]| TASKDIALOG_BUTTON {
+        nButtonID: id,
+        pszButtonText: text.as_ptr(),
+    };
+    let buttons = [button(YES, &yes), button(IDCANCEL, &no)];
+    let window = handle
+        .get_webview_window("main")
+        .ok_or("the window is gone")?;
+    let config = TASKDIALOGCONFIG {
+        cbSize: size_of::<TASKDIALOGCONFIG>() as u32,
+        hwndParent: window.hwnd()?.0,
+        dwFlags: TDF_ALLOW_DIALOG_CANCELLATION
+            | TDF_POSITION_RELATIVE_TO_WINDOW
+            | TDF_SIZE_TO_CONTENT,
+        pszWindowTitle: name.as_ptr(),
+        Anonymous1: TASKDIALOGCONFIG_0 {
+            pszMainIcon: TD_WARNING_ICON,
+        },
+        pszMainInstruction: title.as_ptr(),
+        pszContent: text.as_ptr(),
+        cButtons: buttons.len() as u32,
+        pButtons: buttons.as_ptr(),
+        nDefaultButton: IDCANCEL,
+        // SAFETY: plain numbers and pointers, for which zero is valid and means "not used".
+        ..unsafe { std::mem::zeroed() }
+    };
+    let mut pressed = 0;
+    // SAFETY: `config` states its size, and all it points to lives until this returns.
+    let result = unsafe {
+        TaskDialogIndirect(
+            &config,
+            &mut pressed,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    if result != 0 {
+        return Err(format!("Windows couldn't show the question (error {result:#x})").into());
+    }
+    Ok(pressed == YES)
+}
+
+// ponytail: here `yes` may be preselected. Look at that before the first release for these.
+#[cfg(not(windows))]
+fn show(handle: &AppHandle, title: &str, text: &str, yes: &str) -> Result<bool> {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+    let window = handle
+        .get_webview_window("main")
+        .ok_or("the window is gone")?;
+    let question = handle
+        .dialog()
+        .message(text)
+        .title(title)
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            yes.into(),
+            "Cancel".into(),
+        ))
+        .parent(&window);
+    Ok(question.blocking_show())
+}

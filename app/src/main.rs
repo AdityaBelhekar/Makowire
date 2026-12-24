@@ -1,24 +1,30 @@
-//! The desktop app. It reads and shows; it can't act on a session yet.
+//! The desktop app.
 //!
-//! The screens are web pages, and log text is not to be trusted. So they can only call the
-//! few functions here, all of which only read, and they insert log text as plain text.
+//! The screens are web pages, and log text is not to be trusted. So they insert it as plain
+//! text, and can only call the few functions here. Those that suspend, end or hide something
+//! first ask in a window of the system itself, which the page can neither fill in nor press.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod question;
+
+use makowire::act;
 use makowire::process::{self, State as Running};
 use makowire::read::{GAPS, Progress, Seen, read_new};
-use makowire::report::describe;
+use makowire::report::{Report, describe};
 use makowire::respond;
 use makowire::rules::RULES;
 use makowire::sources::SourceKind;
 use makowire::store::{Result, Store, default_dir};
-use makowire::text::{lines, one_line};
+use makowire::text::{lines, one_line, safe_json};
+use question::ask;
 use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
-use tauri::{Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder};
+use tauri_plugin_dialog::DialogExt;
 
 /// What the reading thread last found.
 #[derive(Default)]
@@ -34,6 +40,17 @@ struct App {
     store: Mutex<Store>,
     read: Arc<Mutex<Read>>,
     progress: Arc<Progress>,
+    /// Held while the person answers a question, so that there is only ever one.
+    asking: Mutex<()>,
+    /// The one on the screen, so that exactly what the person looked through is saved.
+    report: Mutex<Option<Shown>>,
+}
+
+#[derive(Clone)]
+struct Shown {
+    name: String,
+    markdown: String,
+    json: String,
 }
 
 /// Also after a panic elsewhere: what is inside is still whole.
@@ -51,25 +68,36 @@ fn answer(result: Result<Value>) -> Answer {
 #[tauri::command(async)]
 fn pulse(app: State<App>) -> Answer {
     answer((|| {
+        let store = lock(&app.store);
         let mut running = vec![];
         for s in respond::sessions(std::env::home_dir().as_deref())? {
             let state = match &s.process {
-                Err(_) => "running",
-                Ok(p) if process::states(std::slice::from_ref(p))? == [Running::Frozen] => {
-                    "suspended"
-                }
+                Err(_) => "unmatched",
+                Ok(p) if process::states(std::slice::from_ref(p))? == [Running::Frozen] => "frozen",
                 Ok(_) => "running",
             };
-            running.push(json!({ "id": s.id, "state": state }));
+            running.push(json!({ "id": s.id, "state": state, "why": s.process.err() }));
+        }
+        let mut suspended = vec![];
+        for a in store.last_actions()? {
+            let (frozen, moving) = act::state_now(&a)?;
+            let escaped = frozen.is_empty() && a.action == "suspend" && a.result == "done";
+            if !frozen.is_empty() || escaped && moving > 0 {
+                suspended.push(json!({
+                    "id": a.session, "project": one_line(&a.project, 30),
+                    "since": store.local(&a.time)?, "frozen": frozen.len(), "running": moving,
+                }));
+            }
         }
         let read = lock(&app.read);
         Ok(json!({
-            "version": lock(&app.store).version()?,
+            "version": store.version()?,
             "rounds": read.rounds.min(1),
             "done": app.progress.done.load(Relaxed),
             "total": app.progress.total.load(Relaxed),
             "problem": read.problem,
             "running": running,
+            "suspended": suspended,
         }))
     })())
 }
@@ -111,8 +139,21 @@ fn overview(app: State<App>, since: Option<&str>) -> Answer {
                 "last": store.local(s.last.as_deref().unwrap_or(""))?,
             }));
         }
-        let silenced = all.iter().filter(|a| a.silenced).count();
-        Ok(json!({ "alerts": alerts, "silenced": silenced, "sessions": sessions }))
+        let hidden = all.iter().filter(|a| a.silenced).count();
+        let mut silences = vec![];
+        for s in store.silences()? {
+            let project = if s.project.is_empty() {
+                "Unknown project"
+            } else {
+                &s.project
+            };
+            silences.push(json!({
+                "id": s.id, "what": act::cause(&s.rule, &s.cause), "project": one_line(project, 60),
+            }));
+        }
+        Ok(json!({
+            "alerts": alerts, "hidden": hidden, "silences": silences, "sessions": sessions,
+        }))
     })())
 }
 
@@ -184,8 +225,9 @@ fn event(app: State<App>, n: i64) -> Answer {
 #[tauri::command(async)]
 fn sources(app: State<App>) -> Answer {
     answer((|| {
-        let read = lock(&app.read);
+        // In the same order as `pulse`, or the two could wait for each other forever.
         let store = lock(&app.store);
+        let read = lock(&app.read);
         let mut all = vec![];
         for kind in SourceKind::ALL {
             let h = store.health(kind)?;
@@ -211,6 +253,140 @@ fn sources(app: State<App>) -> Answer {
         Ok(
             json!({ "sources": all, "gaps": GAPS, "rules": rules, "stored": stored, "windows": cfg!(windows) }),
         )
+    })())
+}
+
+/// Suspends or ends a session, if the person agrees. Null if they don't.
+#[tauri::command(async)]
+fn contain(handle: AppHandle, app: State<App>, id: &str, end: bool) -> Answer {
+    answer((|| {
+        let _one = app
+            .asking
+            .try_lock()
+            .map_err(|_| "Answer the open question first.")?;
+        // Never held while asking: the screens go on meanwhile.
+        let Some(plan) = act::plan(&lock(&app.store), id, end)? else {
+            return Ok(json!("It is suspended already."));
+        };
+        let (yes, did) = if end {
+            ("End it", "Ended")
+        } else {
+            ("Suspend", "Suspended")
+        };
+        if !ask(&handle, plan.title(), &plan.text(), yes)? {
+            return Ok(Value::Null);
+        }
+        Ok(json!(act::outcome(
+            did,
+            &plan.run(&lock(&app.store), None)?
+        )))
+    })())
+}
+
+/// Undoes a suspend, so it needs no question.
+#[tauri::command(async)]
+fn resume(app: State<App>, id: &str) -> Answer {
+    answer((|| {
+        Ok(json!(act::outcome(
+            "Resumed",
+            &act::resume(&lock(&app.store), id)?
+        )))
+    })())
+}
+
+/// Marks what an alert is about as normal, if the person agrees. Null if they don't.
+#[tauri::command(async)]
+fn silence(handle: AppHandle, app: State<App>, id: &str) -> Answer {
+    answer((|| {
+        let _one = app
+            .asking
+            .try_lock()
+            .map_err(|_| "Answer the open question first.")?;
+        let all = lock(&app.store).alerts(None, None)?;
+        let alert = act::pick(all, id, |a| &a.id)?.ok_or("This alert is no longer stored.")?;
+        // More would not fit on a screen, and nobody should agree to what they can't see.
+        if alert.causes.len() > 15 {
+            let (n, id) = (alert.causes.len(), &alert.id[..8]);
+            return Err(format!(
+                "This alert has {n} causes, too many to show in a question. Use: mako silence {id}"
+            )
+            .into());
+        }
+        if !ask(
+            &handle,
+            act::SILENCE_TITLE,
+            &act::silence_text(&alert),
+            "Treat as normal",
+        )? {
+            return Ok(Value::Null);
+        }
+        lock(&app.store).silence(&alert)?;
+        Ok(json!(
+            "Marked as normal. You can undo it below the list of alerts."
+        ))
+    })())
+}
+
+/// Shows more, not less, so it needs no question.
+#[tauri::command(async)]
+fn unsilence(app: State<App>, id: &str) -> Answer {
+    answer((|| {
+        lock(&app.store).unsilence(id)?;
+        Ok(json!("Shown again."))
+    })())
+}
+
+/// A report to look through before saving it.
+#[tauri::command(async)]
+fn report(app: State<App>, id: &str) -> Answer {
+    answer((|| {
+        let store = lock(&app.store);
+        let report = Report::new(&store, id)?;
+        let short = id.chars().filter(char::is_ascii_alphanumeric).take(8);
+        let shown = Shown {
+            name: format!("makowire-report-{}.md", short.collect::<String>()),
+            markdown: report.markdown(&store)?,
+            json: safe_json(&report.json()?.to_string()) + "\n",
+        };
+        let text = lines(&shown.markdown, usize::MAX);
+        *lock(&app.report) = Some(shown);
+        Ok(json!(text))
+    })())
+}
+
+/// Saves the report on the screen where the person says. Null if they don't.
+#[tauri::command(async)]
+fn save_report(handle: AppHandle, app: State<App>) -> Answer {
+    answer((|| {
+        let _one = app
+            .asking
+            .try_lock()
+            .map_err(|_| "Answer the open question first.")?;
+        let shown = lock(&app.report).clone().ok_or("Open the report first.")?;
+        let window = handle
+            .get_webview_window("main")
+            .ok_or("the window is gone")?;
+        let question = handle
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_file_name(shown.name);
+        let question = question
+            .add_filter("Markdown", &["md"])
+            .add_filter("JSON", &["json"]);
+        let Some(path) = question.blocking_save_file() else {
+            return Ok(Value::Null);
+        };
+        let path = path.into_path()?;
+        let json = path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("json"));
+        let text = if json { shown.json } else { shown.markdown };
+        std::fs::write(&path, text).map_err(|e| format!("Can't save {}: {e}", path.display()))?;
+        Ok(json!(format!(
+            "Saved {}",
+            one_line(&path.display().to_string(), 300)
+        )))
     })())
 }
 
@@ -276,9 +452,23 @@ fn run() -> Result<()> {
             store: Mutex::new(store),
             read,
             progress,
+            asking: Mutex::new(()),
+            report: Mutex::new(None),
         })
+        .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
-            pulse, overview, timeline, rows, event, sources
+            pulse,
+            overview,
+            timeline,
+            rows,
+            event,
+            sources,
+            contain,
+            resume,
+            silence,
+            unsilence,
+            report,
+            save_report
         ])
         .setup(move |app| {
             let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::default());
@@ -314,9 +504,12 @@ fn run() -> Result<()> {
 
 fn main() {
     if let Err(e) = run() {
-        // ponytail: without a console nobody sees this. Show a system message box once
-        // the app has dialogs, which suspend needs too.
-        eprintln!("makowire-app: {e}");
+        let text = format!("Makowire can't start: {}", one_line(&e.to_string(), 300));
+        rfd::MessageDialog::new()
+            .set_title("Makowire")
+            .set_level(rfd::MessageLevel::Error)
+            .set_description(text)
+            .show();
         std::process::exit(2);
     }
 }

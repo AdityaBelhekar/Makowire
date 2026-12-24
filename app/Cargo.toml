@@ -11,6 +11,18 @@ publish = false
 makowire = { path = ".." }
 serde_json = "1.0.157"
 tauri = "2.13.1"
+tauri-plugin-dialog = "2.9.0"
+# What that plugin uses itself. For the one message that comes before there is a window.
+rfd = { version = "0.18.0", default-features = false }
+
+# Already used by makowire. Only for the question before an action.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.101.0", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_Controls",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 [build-dependencies]
 tauri-build = "2.8.1"

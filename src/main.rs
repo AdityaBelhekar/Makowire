@@ -1,13 +1,14 @@
 use clap::{Parser, Subcommand};
+use makowire::act::{self, cause, pick, state_now};
 use makowire::feedback::{self, Answer, Feedback};
-use makowire::process::{self, Proc, State};
+use makowire::process::{self, State};
 use makowire::read::{self, GAPS, Progress, Seen};
 use makowire::redact::redact_event;
 use makowire::report::{Report, describe};
 use makowire::respond::{self, Session};
 use makowire::rules::Severity;
 use makowire::sources::{self, Position, SourceKind, open_log};
-use makowire::store::{Action, Alert, Result, Store, default_dir};
+use makowire::store::{Alert, Result, Store, default_dir};
 use makowire::text::{count, one_line, safe_json};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -339,19 +340,6 @@ fn label(s: &Session) -> String {
     one_line(s.project.as_deref().unwrap_or("(project unknown)"), 30)
 }
 
-/// What the logged processes of an action are doing now: how many are frozen, and how
-/// many are running. The real state counts, not what Makowire did last.
-fn state_now(a: &Action) -> Result<(Vec<Proc>, usize)> {
-    let states = process::states(&a.processes)?;
-    let with = |want| {
-        let pairs = a.processes.iter().zip(&states);
-        pairs
-            .filter(move |(_, s)| **s == want)
-            .map(|(p, _)| p.clone())
-    };
-    Ok((with(State::Frozen).collect(), with(State::Running).count()))
-}
-
 /// Says which sessions are still frozen, also after a crash halfway through.
 fn remind() -> Result<()> {
     let dir = default_dir()?;
@@ -381,75 +369,6 @@ fn remind() -> Result<()> {
     Ok(())
 }
 
-/// The one item whose ID starts with `id`.
-fn pick<T>(items: Vec<T>, id: &str, of: impl Fn(&T) -> &str) -> Result<Option<T>> {
-    if id.len() < 4 {
-        return Err("give at least 4 characters of the ID".into());
-    }
-    let mut found: Vec<T> = items
-        .into_iter()
-        .filter(|i| of(i).starts_with(id))
-        .collect();
-    if found.len() > 1 {
-        let what = "more than one has an ID like that, so nothing was done. Give more of the ID. If two windows show the same session, close one first";
-        return Err(what.into());
-    }
-    Ok(found.pop())
-}
-
-/// A session's own process, what is already known to be frozen, and its names.
-struct Goal {
-    roots: Vec<Proc>,
-    session: String,
-    project: String,
-    place: String,
-    /// Whether its program is one that Claude Code runs as.
-    expected: bool,
-}
-
-fn goal(store: &Store, id: &str, end: bool) -> Result<Goal> {
-    let running = respond::sessions(std::env::home_dir().as_deref())?;
-    let mut frozen = vec![];
-    for a in store.last_actions()? {
-        let (procs, _) = state_now(&a)?;
-        if !procs.is_empty() {
-            frozen.push((a, procs));
-        }
-    }
-    if let Some(s) = pick(running, id, |s| &s.id)? {
-        let root = s.process.clone().map_err(|why| {
-            format!("nothing was done, because this session can't be matched: {why}")
-        })?;
-        let expected = respond::is_claude(&root);
-        let mut roots = vec![root];
-        if let Some((_, procs)) = frozen.into_iter().find(|(a, _)| a.session == s.id) {
-            for p in procs {
-                if !roots.iter().any(|r| r.is(&p)) {
-                    roots.push(p);
-                }
-            }
-        }
-        return Ok(Goal {
-            roots,
-            project: label(&s),
-            place: format!("{}, {}", one_line(&s.cwd, 60), one_line(&s.status, 20)),
-            session: s.id,
-            expected,
-        });
-    }
-    // Its own process has ended, but what it started may still be frozen.
-    if end && let Some((a, roots)) = pick(frozen, id, |(a, _)| &a.session)? {
-        return Ok(Goal {
-            roots,
-            project: one_line(&a.project, 30),
-            place: "only suspended leftovers".into(),
-            session: a.session,
-            expected: true,
-        });
-    }
-    Err("no running Claude Code session has that ID. Codex sessions can't be suspended yet. See: mako".into())
-}
-
 /// Refuses if a program runs this. An agent must not be able to stop other sessions,
 /// or hide what it did.
 fn need_person() -> Result<()> {
@@ -475,148 +394,51 @@ fn confirm(word: &str) -> Result<bool> {
 fn contain(id: &str, reason: Option<&str>, end: bool) -> Result<u8> {
     need_person()?;
     let store = Store::open(&default_dir()?)?;
-    let goal = goal(&store, id, end)?;
-    let family = process::family(&goal.roots, &process::list()?);
-    if family.iter().any(|p| p.pid == std::process::id()) {
-        return Err(
-            "this terminal belongs to that session. Use a terminal of your own. Nothing was done"
-                .into(),
-        );
-    }
-    let states = process::states(&family)?;
-    if !end && states.iter().all(|s| *s != State::Running) {
+    let Some(plan) = act::plan(&store, id, end)? else {
         println!("Already suspended.");
         return Ok(0);
-    }
-
-    println!(
-        "{}",
-        if end {
-            "End this session?"
-        } else {
-            "Suspend this session?"
-        }
-    );
+    };
+    println!("{}", plan.title());
     println!();
-    println!("  Project   {} ({})", goal.project, goal.place);
-    println!("  Session   {}", one_line(&goal.session, 40));
-    for (n, p) in family.iter().enumerate().take(12) {
-        let what = ["Process", "Started"].get(n).unwrap_or(&"");
-        println!("  {what:9} {} {}", one_line(&p.name, 40), p.pid);
-    }
-    if family.len() > 12 {
-        println!("            and {} more", family.len() - 12);
-    }
-    // Any program of yours can write a session file that names another program.
-    if !goal.expected {
-        println!();
-        println!("  CAREFUL: Claude Code normally runs as \"claude\" or \"node\". This doesn't,");
-        println!("  so the session may be faked to make you hit the wrong program.");
-    }
-    println!();
-    if end {
-        println!("  All of these end at once. Unsaved work is lost. This can't be undone.");
-    } else {
-        println!("  All of these freeze until you resume them. After a long pause, the");
-        println!("  session may have lost its connection to the AI service.");
-    }
-    println!("  What it already did or sent can't be taken back.");
+    print!("{}", indent(&plan.text()));
     println!();
     // Names that are cut off or hard to type can't be asked for.
     let plain = |c: char| c.is_alphanumeric() || "-_. ".contains(c);
-    let word = if goal.project.chars().all(plain) {
-        goal.project.clone()
+    let word = if plan.project.chars().all(plain) {
+        plan.project.clone()
     } else {
-        short(&goal.session)
+        short(&plan.session)
     };
     if !confirm(&word)? {
         return Ok(1);
     }
+    let did = if end { "Ended" } else { "Suspended" };
+    let report = plan.run(&store, reason)?;
+    println!("{}", act::outcome(did, &report));
+    Ok(if report.failed.is_empty() { 0 } else { 2 })
+}
 
-    // While the person was reading, it may have ended. `process` checks that again.
-    let action = if end { "stop" } else { "suspend" };
-    let n = store.begin_action(action, &goal.session, &goal.project, reason, &family)?;
-    let mut all = family;
-    let save = |known: &[Proc]| {
-        all = known.to_vec();
-        store.update_action(n, known, "started")
+fn indent(text: &str) -> String {
+    let line = |l: &str| {
+        if l.is_empty() {
+            "\n".into()
+        } else {
+            format!("  {l}\n")
+        }
     };
-    let result = if end {
-        respond::stop(&goal.roots, save)
-    } else {
-        respond::suspend(&goal.roots, save)
-    };
-    finish(
-        &store,
-        n,
-        &all,
-        if end { "Ended" } else { "Suspended" },
-        result,
-    )
+    text.lines().map(line).collect()
 }
 
 fn resume(id: &str) -> Result<u8> {
-    let store = Store::open(&default_dir()?)?;
-    let mut frozen = vec![];
-    for a in store.last_actions()? {
-        let (procs, _) = state_now(&a)?;
-        if !procs.is_empty() {
-            frozen.push((a, procs));
-        }
+    let report = act::resume(&Store::open(&default_dir()?)?, id)?;
+    println!("{}", act::outcome("Resumed", &report));
+    if !report.failed.is_empty() {
+        return Ok(2);
     }
-    let Some((a, procs)) = pick(frozen, id, |(a, _)| &a.session)? else {
-        return Err("no session with that ID was suspended by Makowire. See: mako".into());
-    };
-    let n = store.begin_action("resume", &a.session, &a.project, None, &procs)?;
-    let result = respond::resume(&procs).map_err(Into::into);
-    let code = finish(&store, n, &procs, "Resumed", result)?;
-    if cfg!(unix) && code == 0 {
+    if cfg!(unix) {
         println!("If it runs in a terminal, type `fg` there to bring it back.");
     }
-    Ok(code)
-}
-
-/// Records and prints what really happened.
-fn finish(
-    store: &Store,
-    n: i64,
-    all: &[Proc],
-    did: &str,
-    result: Result<respond::Report>,
-) -> Result<u8> {
-    let report = match result {
-        Ok(report) => report,
-        Err(e) => {
-            store.update_action(n, all, &format!("failed: {e}"))?;
-            return Err(e);
-        }
-    };
-    let (done, failed) = (report.done.len(), report.failed.len());
-    let result = match (done, failed) {
-        (0, 0) => "nothing left to do".to_owned(),
-        (_, 0) => "done".to_owned(),
-        _ => format!("{done} done, {failed} failed"),
-    };
-    store.update_action(n, all, &result)?;
-    match (done, failed) {
-        (0, 0) => println!("It had already ended."),
-        (_, 0) => println!("{did}. Checked: {done} of {done} processes."),
-        _ => {
-            println!(
-                "NOT FULLY {}: {done} processes done, {failed} failed.",
-                did.to_uppercase()
-            );
-            for (p, why) in &report.failed {
-                println!(
-                    "  {} {}: {}",
-                    one_line(&p.name, 40),
-                    p.pid,
-                    one_line(why, 100)
-                );
-            }
-        }
-    }
-    Ok(if failed == 0 { 0 } else { 2 })
+    Ok(0)
 }
 
 /// Prints every event in one session file.
@@ -773,16 +595,6 @@ fn watch(events: bool) -> Result<u8> {
     }
 }
 
-/// What a cause is, in words. The rule's title says the rest.
-fn cause(rule: &str, cause: &str) -> String {
-    let title = makowire::rules::rule(rule).map_or("(unknown rule)", |r| r.title);
-    match cause {
-        "" => title.to_owned(),
-        cause => format!("{title}: {}", one_line(cause, 100)),
-    }
-}
-
-/// Lists what a person marked as normal.
 fn silenced() -> Result<u8> {
     let store = Store::open(&default_dir()?)?;
     let all = store.silences()?;
@@ -837,23 +649,9 @@ fn silence(id: &str, undo: bool) -> Result<u8> {
         return Ok(0);
     }
 
-    println!("Treat this as normal from now on?");
+    println!("{}", act::SILENCE_TITLE);
     println!();
-    // All of them: nobody should agree to something they weren't shown.
-    for c in &a.causes {
-        println!("  {}", cause(&a.rule, c));
-    }
-    println!();
-    match &a.project {
-        Some(name) => println!(
-            "  Only in {} ({})",
-            one_line(name, 30),
-            one_line(&a.root, 100)
-        ),
-        None => println!("  In EVERY session where the project isn't known."),
-    }
-    println!("  It hides earlier and later alerts about exactly this. Nothing is deleted,");
-    println!("  and scan still says how many are hidden.");
+    print!("{}", indent(&act::silence_text(&a)));
     println!();
     if !confirm("yes")? {
         return Ok(1);
