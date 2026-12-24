@@ -1,4 +1,4 @@
-<img src="docs/banner.svg" width="100%" alt="Makowire: see what your AI coding tools really did. Four actions hang below a wire: a prompt, npm test, reading .env, and sending .env to a website. At the last one, a red shark fin comes out of the water.">
+<img src="docs/banner.svg" width="100%" alt="Makowire: see what your AI coding tools really did. A red shark fin swims through the ocean.">
 
 <p align="center">
   <a href="https://github.com/AdityaBelhekar/Makowire/actions/workflows/ci.yml"><img alt="Tests" src="https://img.shields.io/github/actions/workflow/status/AdityaBelhekar/Makowire/ci.yml?branch=main&label=tests&labelColor=152a66"></a>
