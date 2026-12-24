@@ -156,14 +156,7 @@ pub fn project(first_cwd: &str, home: Option<&Path>) -> Project {
     if !cwd.has_root() {
         return Project::default();
     }
-    // The path comes from a log, so it can't be trusted. Looking for `.git` on
-    // \\server\share would make a network connection and could leak a login.
-    let local = match cwd.components().next() {
-        Some(Component::Prefix(p)) => {
-            matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
-        }
-        _ => true,
-    };
+    let local = is_local(cwd);
     // The home folder, anything above it, or a whole drive is too wide to be a project.
     let too_wide =
         |p: &Path| p.parent().is_none() || home.is_some_and(|h| fold(h).starts_with(fold(p)));
@@ -178,6 +171,18 @@ pub fn project(first_cwd: &str, home: Option<&Path>) -> Project {
     Project {
         name: root.file_name().map(|n| n.to_string_lossy().into_owned()),
         root: Some(root.to_string_lossy().into_owned()),
+    }
+}
+
+/// The path comes from a log, so it can't be trusted. Looking for `.git` on
+/// \\server\share would make a network connection and could leak a login. Windows knows
+/// more spellings of that, such as \??\UNC\server\share, so only a drive letter will do.
+fn is_local(path: &Path) -> bool {
+    match path.components().next() {
+        Some(Component::Prefix(p)) => {
+            matches!(p.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
+        }
+        _ => !cfg!(windows),
     }
 }
 
@@ -224,6 +229,22 @@ mod tests {
         assert_eq!(root("/"), None);
         assert_eq!(root("relative/folder"), None);
         assert_eq!(root(""), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn never_looks_on_the_network() {
+        for path in [
+            r"\\server\share\x",
+            "//server/share/x",
+            r"\\?\UNC\server\share\x",
+            r"\\.\UNC\server\share\x",
+            r"\??\UNC\server\share\x",
+            r"\??\GLOBALROOT\Device\Mup\server\share\x",
+        ] {
+            assert!(!is_local(Path::new(path)), "{path}");
+        }
+        assert!(is_local(Path::new(r"C:\work\x")));
     }
 
     #[test]

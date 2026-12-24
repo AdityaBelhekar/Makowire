@@ -30,6 +30,19 @@ const PATTERNS: &[(&str, &str)] = &[
         "slack-webhook",
         r"hooks\.slack\.com/services/(?P<s>[A-Za-z0-9/_-]{20,})",
     ),
+    (
+        "discord-webhook",
+        r"discord(?:app)?\.com/api/(?:v[0-9]+/)?webhooks/[0-9]+/(?P<s>[A-Za-z0-9_-]{30,})",
+    ),
+    (
+        "api-key",
+        r"\b(?P<s>figd_[A-Za-z0-9_-]{30,}|tskey-[a-z]+-[A-Za-z0-9-]{20,})",
+    ),
+    // Said in a chat. Needs a digit or sign, or "the password is wrong" would match.
+    (
+        "value",
+        r"(?i)\bpass(?:word|code|phrase)\s+is:?\s+[\x22'`]?(?P<s>[^\s\x22'`]{3,}[0-9!@#$%^&*][^\s\x22'`]*|[^\s\x22'`]*[0-9!@#$%^&*][^\s\x22'`]{3,})",
+    ),
     // Anthropic, OpenAI and others share this prefix.
     ("api-key", r"\b(?P<s>sk-[A-Za-z0-9_-]{20,})"),
     // Groq, xAI, Perplexity, Replicate, Linear, Notion, Supabase, Databricks, Mailgun,
@@ -259,6 +272,9 @@ mod tests {
             fake("AIza", 35),
             fake("npm_", 36),
             fake("hf_", 34),
+            fake("figd_", 40),
+            fake("tskey-auth-", 40),
+            fake("my password is ", 14),
             format!("{}.{}.{}", fake("eyJ", 20), fake("eyJ", 30), fake("", 40)),
             format!(
                 "-----BEGIN RSA PRIVATE {}-----\nMIIabc\n-----END RSA PRIVATE KEY-----",

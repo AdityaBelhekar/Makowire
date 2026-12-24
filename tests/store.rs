@@ -361,6 +361,25 @@ fn alerts_survive_restarts_and_deleted_logs() {
 }
 
 #[test]
+fn a_crash_before_the_alerts_does_not_lose_them() {
+    let t = Temp::new("crash");
+    let log = t.log(&[shell("a", 1, "rm -rf /opt/x", None)]);
+    let mut store = t.store();
+    store.import(SourceKind::ClaudeCode, &log, None).unwrap();
+    let before = summary(&store);
+    assert_eq!(before.len(), 1);
+    // How it is when only the events were saved.
+    rusqlite::Connection::open(&store.path)
+        .unwrap()
+        .execute_batch("DELETE FROM alerts; DELETE FROM alert_events; DELETE FROM files;")
+        .unwrap();
+    store.import(SourceKind::ClaudeCode, &log, None).unwrap();
+    assert_eq!(summary(&store), before);
+    let h = store.health(SourceKind::ClaudeCode).unwrap();
+    assert_eq!((h.events, h.altered), (1, 0));
+}
+
+#[test]
 fn the_range_and_project_filters_work() {
     let t = Temp::new("range");
     let log = t.log(&[shell("a", 1, "rm -rf /home/sam/photos", None)]);

@@ -1,4 +1,5 @@
 # Without this, Makowire only starts on Windows computers that have Microsoft's C++
-# runtime installed.
+# runtime installed. The link argument makes Windows take its own DLLs from its own folder
+# only: a false one next to the program, such as in Downloads, could otherwise run in it.
 [target.'cfg(all(windows, target_env = "msvc"))']
-rustflags = ["-C", "target-feature=+crt-static"]
+rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=/DEPENDENTLOADFLAG:0x800"]

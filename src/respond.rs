@@ -8,7 +8,7 @@ use crate::process::{self, Act, Proc, State};
 use crate::sources::base;
 use serde_json::Value;
 use std::fs;
-use std::io;
+use std::io::{self, Read};
 use std::path::Path;
 use std::thread::sleep;
 use std::time::Duration;
@@ -45,13 +45,19 @@ pub fn sessions(home: Option<&Path>) -> io::Result<Vec<Session>> {
         else {
             continue;
         };
-        if !entry.file_type()?.is_file() {
+        if !entry.file_type()?.is_file() || !running.iter().any(|p| p.pid == pid) {
             continue;
         }
-        // It may be deleted or half written right now.
-        let Ok(text) = fs::read(entry.path()) else {
+        // It may be deleted or half written right now. Real ones have less than 1 KB, and
+        // this happens every second, so a huge one must not fill the memory.
+        let mut text = vec![];
+        let file = fs::File::open(entry.path());
+        if file
+            .and_then(|f| f.take(1 << 20).read_to_end(&mut text))
+            .is_err()
+        {
             continue;
-        };
+        }
         let Ok(v) = serde_json::from_slice::<Value>(&text) else {
             continue;
         };

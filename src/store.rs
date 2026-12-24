@@ -12,7 +12,8 @@ use std::error::Error;
 use std::fs::{self, File};
 use std::io::{self, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::thread::sleep;
+use std::time::{Duration, Instant};
 
 pub type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
@@ -347,8 +348,8 @@ impl Store {
         Ok(found)
     }
 
-    /// Reads what is new in one session file. The events and the new
-    /// position are saved together, so a crash can neither lose nor repeat them.
+    /// Reads what is new in one session file. The position is saved last, together with the
+    /// alerts. After a crash the same part is read again, and its events are recognised.
     pub fn import(&mut self, kind: SourceKind, path: &Path, home: Option<&Path>) -> Result<()> {
         let mut file = File::open(path)?;
         let size = file.metadata()?.len();
@@ -392,7 +393,7 @@ impl Store {
             let shown = path.to_string_lossy();
             let emit = |event| insert.event(event).map_err(io::Error::other);
             let new = if packed {
-                let input = zstd::Decoder::new(&file)?.take(MAX_UNPACKED);
+                let input = Pauses::new(zstd::Decoder::new(&file)?, &tx).take(MAX_UNPACKED);
                 let new = sources::read(kind, BufReader::new(input), &shown, home, &mut at, emit)?;
                 if at.offset >= MAX_UNPACKED {
                     return Err("unpacks to more than 8 GB".into());
@@ -401,7 +402,9 @@ impl Store {
                 at.packed = true;
                 new
             } else {
-                sources::read(kind, BufReader::new(&file), &shown, home, &mut at, emit)?
+                // Only up to here: a log could grow as fast as it is read.
+                let input = Pauses::new(&file, &tx).take(size - at.offset);
+                sources::read(kind, BufReader::new(input), &shown, home, &mut at, emit)?
             };
             for session in &insert.sessions {
                 raise_alerts(&tx, session.as_deref())?;
@@ -803,6 +806,8 @@ struct Found {
 
 /// Works out a session's alerts again from its saved signals. Doing it from scratch
 /// means the order in which files are read, or a crash, can't change the result.
+// ponytail: about 40 us per signal, without a pause. A session with 700,000 of them would
+// keep others waiting for their 30 seconds. Then work it out before the transaction begins.
 fn raise_alerts(tx: &Transaction, session: Option<&str>) -> Result<()> {
     let mut query = tx.prepare_cached(
         "SELECT e.id, e.n, e.time, unixepoch(e.time), json_extract(e.json, '$.project.name'),
@@ -944,6 +949,39 @@ fn near(tx: &Transaction, session: Option<&str>, a: &Found, b: &Found) -> Result
     Ok(b.n >= a.n && between <= NEAR_EVENTS)
 }
 
+/// Saves what there is once a second while a log is read, and lets others write. Otherwise
+/// an agent could fill its log to keep a person from suspending it: that is noted first.
+/// Reads happen between two records, or before one is stored, so none is ever cut in two.
+struct Pauses<'a, R> {
+    input: R,
+    tx: &'a Transaction<'a>,
+    since: Instant,
+}
+
+impl<'a, R> Pauses<'a, R> {
+    fn new(input: R, tx: &'a Transaction<'a>) -> Self {
+        Pauses {
+            input,
+            tx,
+            since: Instant::now(),
+        }
+    }
+}
+
+impl<R: Read> Read for Pauses<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.since.elapsed() > Duration::from_secs(1) {
+            let run = |sql| self.tx.execute_batch(sql).map_err(io::Error::other);
+            run("COMMIT")?;
+            // Whoever waits looks again at least every 100 ms.
+            sleep(Duration::from_millis(150));
+            run("BEGIN IMMEDIATE")?;
+            self.since = Instant::now();
+        }
+        self.input.read(buf)
+    }
+}
+
 struct Insert<'a> {
     home: Option<&'a Path>,
     /// Sessions that got new events, so their alerts need another look.
@@ -972,6 +1010,8 @@ impl<'a> Insert<'a> {
     }
 
     fn event(&mut self, mut e: Event) -> Result<()> {
+        // Also if it is known already: reading may have stopped before the alerts.
+        self.sessions.insert(e.session.clone());
         // The rules must see the text before secrets are removed (PRD section 9).
         let signals = inspect(&e, self.home);
         redact_event(&mut e);
@@ -1013,7 +1053,6 @@ impl<'a> Insert<'a> {
             self.signal
                 .execute(params![e.id, s.kind.name(), s.key, s.detail])?;
         }
-        self.sessions.insert(e.session);
         Ok(())
     }
 }
@@ -1053,4 +1092,34 @@ fn create_private_dir(dir: &Path) -> io::Result<()> {
     #[cfg(not(unix))]
     builder.create(dir)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_log_lets_others_write() {
+        let dir = std::env::temp_dir().join(format!("makowire-{}-pauses", std::process::id()));
+        let mut reading = Store::open(&dir).unwrap();
+        let person = Store::open(&dir).unwrap();
+        let tx = reading
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .unwrap();
+        let acted = std::thread::spawn(move || {
+            person.db.busy_timeout(Duration::from_secs(10)).unwrap();
+            person.begin_action("suspend", "s1", "p", None, &[]).is_ok()
+        });
+        // A log that never ends. Without pauses, the person would wait in vain.
+        let mut log = Pauses::new(io::repeat(b'x'), &tx);
+        let begun = Instant::now();
+        while !acted.is_finished() && begun.elapsed() < Duration::from_secs(20) {
+            log.read_exact(&mut [0; 8]).unwrap();
+        }
+        assert!(acted.join().unwrap());
+        drop(tx);
+        drop(reading);
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

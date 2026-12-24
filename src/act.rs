@@ -41,6 +41,10 @@ pub fn pick<T>(items: Vec<T>, id: &str, of: impl Fn(&T) -> &str) -> Result<Optio
         .into_iter()
         .filter(|i| of(i).starts_with(id))
         .collect();
+    // A whole ID means that one, also if another one begins with it.
+    if found.iter().any(|i| of(i) == id) {
+        found.retain(|i| of(i) == id);
+    }
     if found.len() > 1 {
         let what = "more than one has an ID like that, so nothing was done. Give more of the ID. If two windows show the same session, close one first";
         return Err(what.into());
@@ -67,6 +71,22 @@ pub struct Plan {
 pub fn plan(store: &Store, id: &str, end: bool) -> Result<Option<Plan>> {
     let running = respond::sessions(std::env::home_dir().as_deref())?;
     let frozen = frozen(store)?;
+    // An agent can fake a second one to get in the way. Say which programs they are, so
+    // that a person can still act at once.
+    let same: Vec<String> = running
+        .iter()
+        .filter(|s| s.id == id)
+        .filter_map(|s| s.process.as_ref().ok())
+        .map(|p| format!("{} {}", one_line(&p.name, 40), p.pid))
+        .collect();
+    if same.len() > 1 {
+        return Err(format!(
+            "{} programs claim to be this session, so nothing was done: {}. One may be fake. Close the wrong one first, or end the right one in your system's task manager",
+            same.len(),
+            same[..same.len().min(3)].join(", ")
+        )
+        .into());
+    }
     let mut plan = if let Some(s) = pick(running, id, |s| &s.id)? {
         let root = s.process.map_err(|why| {
             format!("nothing was done, because this session can't be matched: {why}")
@@ -262,4 +282,18 @@ pub fn silence_text(a: &Alert) -> String {
         None => writeln!(o, "\nIn EVERY session where the project isn't known."),
     };
     o + "It hides earlier and later alerts about exactly this. Nothing is deleted,\nand Makowire still says how many are hidden.\n"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_longer_id_does_not_get_in_the_way() {
+        let pick = |id| pick(vec!["agent-1", "agent-12", "other"], id, |i| i);
+        assert_eq!(pick("agent-1").unwrap(), Some("agent-1"));
+        assert_eq!(pick("othe").unwrap(), Some("other"));
+        assert!(pick("agent").is_err());
+        assert!(pick("oth").is_err());
+    }
 }

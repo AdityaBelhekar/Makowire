@@ -568,6 +568,14 @@ fn run() -> Result<()> {
 }
 
 fn main() {
+    // Also what is loaded later comes from Windows' own folder only, never from the one the
+    // app is in. See .cargo/config.toml for what is loaded before this.
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::LibraryLoader::*;
+        // SAFETY: takes no pointers. It can only fail for flags that don't exist.
+        unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) };
+    }
     if let Err(e) = run() {
         let text = format!("Makowire can't start: {}", one_line(&e.to_string(), 300));
         rfd::MessageDialog::new()
