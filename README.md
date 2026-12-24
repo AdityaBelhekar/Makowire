@@ -137,7 +137,7 @@ On Windows, the window is drawn by Microsoft's WebView2, which sends Microsoft d
 
 ## Status
 
-Version 0.1 is not released yet. All tests pass on Windows 11 and on Arch Linux (in WSL). macOS is supported by the code, but the tests have not run there yet. The log formats it reads are not documented by their makers and can change at any time. `mako sources` shows how many records it did not understand.
+Version 0.1 is not released yet. All tests pass on Windows, Linux and macOS. Nobody has used it on a real Mac yet. The log formats it reads are not documented by their makers and can change at any time. `mako sources` shows how many records it did not understand.
 
 ## Contributing
 

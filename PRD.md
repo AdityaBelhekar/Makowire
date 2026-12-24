@@ -567,7 +567,7 @@ A mako is dark above and pale below, and so is the window. The line in between i
 | 2 | 100,000 events: opens in 0.5 s, half the steps while scrolling take under 18 ms, 95% under 22 ms, search takes 0.4 s |
 | 3 | Hostile text in every field of a log stayed text. Code added to the page, web requests, other pages and other commands were all refused |
 | 4 | Three dummy programs were frozen, resumed and ended through the app, and recorded. Cancel, closing the question and a stray Enter all did nothing. It runs the same code as the command line. Not tried on a real session yet |
-| 5 | Windows: a copy under another name, for one user, was installed, started and removed without leftovers in the app list, start menu or folder. The real one, for all users, was installed by a person and works; normal programs can only read its folder. Removing that one is not tried yet. Linux: the package for Arch was installed, started and removed without leftovers. The one for Debian and Ubuntu was built, but only its contents checked. macOS not tried |
+| 5 | Windows: a copy under another name, for one user, was installed, started and removed without leftovers in the app list, start menu or folder. The real one, for all users, was installed by a person and works; normal programs can only read its folder. Removing that one is not tried yet. Linux: the package for Arch was installed, started and removed without leftovers. The one for Debian and Ubuntu was built, but only its contents checked. On macOS the app builds and its tests pass, but nobody has opened its window |
 | 6 | Makowire makes none, but WebView2 does: see below |
 
 **How it asks.** The question is a window of the system, opened by the Rust part. The page can neither fill it in nor press it, so log text that got control of the page still couldn't act. On Windows, Cancel is preselected: the usual dialog library preselects the action, where one stray Enter is enough. On Linux that was so too, and Enter froze a dummy program, so there the app makes its own question with Cancel preselected. Enter and Escape then did nothing. **Check this on macOS** before a release there. As in section 6.7, a program on the same account can still press buttons.
@@ -627,7 +627,7 @@ Still to research: how a running Codex session is stored and matched to its proc
 
 Each step ends with something that runs.
 
-1. **Setup. Done.** Rust and the C++ build tools, the repository, and CI on three systems. CI has not run yet, because the project is not on GitHub.
+1. **Setup. Done.** Rust and the C++ build tools, the repository, and CI on three systems. Its first run, on 24 December 2026, passed on all three.
 2. **Read one real session. Done.** Claude Code file in, normalised events printed out. Hand-made sample files only: **never commit real logs**.
 3. **Store it. Done**, with a first version of `sources`. SQLite, positions, no duplicates after a restart, redaction before writing.
 4. **Rules and `scan`. Done.** MW-001 to MW-005 with attack and safe samples, terminal-safe output.
@@ -635,7 +635,7 @@ Each step ends with something that runs.
 6. **Codex.** *Done.* The event format fitted with one addition: which shell reads a command (`tool.shell`), because Codex doesn't say it in the tool's name. No rule was changed for Codex. Checked on two real sessions only, both from the VS Code extension with full access.
 7. **Respond. Built**, and tested on harmless dummy processes only. Still to try on a real session: whether it survives a long pause, and what the Claude desktop app does when its session stops answering. `mako` without a command lists running sessions.
 8. **The rest of the commands.** Done: `watch`, `report`, `silence`, `purge`, `demo`, `sources` with `--json`, and alerts and source health in `mako` without a command.
-9. **Finish. Started.** Section 6.5 is met on Windows, all tests pass on Linux too, a person froze a real Claude Code session on Windows for 51 seconds and resumed it (24 December 2026, 11 of 11 processes), and the README is written. The steps that build the downloads are written but have never run. Left: run CI on all three systems, search for trademarks, and publish 0.1.
+9. **Finish. Started.** Section 6.5 is met on Windows, all tests pass on Linux too, a person froze a real Claude Code session on Windows for 51 seconds and resumed it (24 December 2026, 11 of 11 processes), and the README is written. The steps that build the downloads are written but have never run. CI passes on all three systems. Left: search for trademarks, and publish 0.1.
 
 ## 17. Sources
 
