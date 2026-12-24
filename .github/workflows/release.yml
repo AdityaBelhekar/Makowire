@@ -59,7 +59,7 @@ jobs:
       - name: Pack
         run: |
           mkdir "$FOLDER"
-          cp README.md LICENSE NOTICE "$FOLDER"
+          cp -r README.md docs LICENSE NOTICE "$FOLDER"
           python3 scripts/licenses.py "$TARGET" > "$FOLDER/THIRD-PARTY-LICENSES.txt"
           if [ "$RUNNER_OS" = Windows ]; then
             cp "target/$TARGET/release/"{mako,makowire}.exe "$FOLDER"
