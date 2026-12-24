@@ -11,13 +11,17 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis"],
+    "targets": ["nsis", "deb", "pacman"],
     "icon": ["icons/icon.png", "icons/icon.ico"],
     "category": "DeveloperTool",
     "publisher": "Makowire",
     "copyright": "Apache-2.0",
     "licenseFile": "../LICENSE",
     "shortDescription": "Shows what AI agents did on this computer",
+    "longDescription": "Reads the logs of Claude Code and Codex, warns about risky actions, and can suspend a session.",
+    "linux": {
+      "deb": { "depends": ["libdbus-1-3"] }
+    },
     "windows": {
       "nsis": {
         "installMode": "perMachine",

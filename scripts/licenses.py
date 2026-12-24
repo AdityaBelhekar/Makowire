@@ -15,7 +15,13 @@ CODE = {".rs", ".toml", ".json", ".py", ".sh", ".yml"}
 HERE = pathlib.Path(__file__).parent
 # These come without their text. It is the same as that of another library here, or in a file.
 SAME = {"alloc-stdlib": "alloc-no-stdlib", "selectors": "cssparser"}
-WEBVIEW = {"webview2-com", "webview2-com-macros", "webview2-com-sys"}
+FILE = {
+    "dlopen2": "dlopen2-license.txt",
+    "dlopen2_derive": "dlopen2-license.txt",
+    "webview2-com": "webview2-licenses.txt",
+    "webview2-com-macros": "webview2-licenses.txt",
+    "webview2-com-sys": "webview2-licenses.txt",
+}
 
 target = sys.argv[1]
 sys.stdout.reconfigure(encoding="utf-8", newline="\n")
@@ -52,8 +58,8 @@ for package in sorted(metadata["packages"], key=lambda p: p["name"]):
     files = licence_files(pathlib.Path(package["manifest_path"]).parent)
     if not files and name in SAME:
         files = licence_files(folders[SAME[name]])
-    if not files and name in WEBVIEW:
-        files = [HERE / "webview2-licenses.txt"]
+    if not files and name in FILE:
+        files = [HERE / FILE[name]]
     if not files:
         missing.append(f"{name} {version} ({package['license']}) {package['repository']}")
     show(f"{name} {version}  -  {package['license']}", files)

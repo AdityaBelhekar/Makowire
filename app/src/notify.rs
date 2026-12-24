@@ -3,6 +3,8 @@
 use makowire::store::Alert;
 use makowire::text::one_line;
 use std::collections::HashMap;
+#[cfg(not(windows))]
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// A session can set off alerts faster than anyone can read them.
@@ -103,6 +105,8 @@ fn register() -> Result<(), String> {
     }
 }
 
+/// Any program can pose as the notification service of Linux and never answer. That must not
+/// keep Makowire from reading, so this waits only a moment, in a thread of its own.
 #[cfg(not(windows))]
 pub fn show(title: &str, text: &str, clicked: impl Fn() + Send + 'static) -> Result<(), String> {
     use notify_rust::{Notification, NotificationResponse};
@@ -118,17 +122,31 @@ pub fn show(title: &str, text: &str, clicked: impl Fn() + Send + 'static) -> Res
     notification.appname("Makowire").summary(title).body(&text);
     // Linux only reports a click if there is an action with this name.
     notification.action("default", "Open");
-    let shown = notification.show().map_err(|e| e.to_string())?;
-    // Waits until it is clicked or closed.
+    if UNANSWERED.swap(true, Ordering::Relaxed) {
+        return Err("the system hasn't answered the one before".into());
+    }
+    let (send, answer) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let _ = shown.wait_for_response(move |r: &NotificationResponse| {
-            if !matches!(r, NotificationResponse::Closed(_)) {
-                clicked();
-            }
+        let shown = notification.show();
+        UNANSWERED.store(false, Ordering::Relaxed);
+        let _ = send.send(shown.as_ref().map(|_| ()).map_err(|e| e.to_string()));
+        // Waits until it is clicked or closed.
+        let _ = shown.map(|s| {
+            s.wait_for_response(move |r: &NotificationResponse| {
+                if !matches!(r, NotificationResponse::Closed(_)) {
+                    clicked();
+                }
+            })
         });
     });
-    Ok(())
+    answer
+        .recv_timeout(Duration::from_secs(2))
+        .unwrap_or_else(|_| Err("the system doesn't answer".into()))
 }
+
+/// One is still on its way. So there is never more than one thread that hangs.
+#[cfg(not(windows))]
+static UNANSWERED: AtomicBool = AtomicBool::new(false);
 
 #[cfg(test)]
 mod tests {

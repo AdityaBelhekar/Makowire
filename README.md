@@ -122,16 +122,16 @@ cargo run --release -- --demo    # made-up sessions
 cargo run --release              # your own
 ```
 
-To build the installer for Windows, with [Tauri's build tool](https://tauri.app) and Python, in Git Bash:
+To build the installer for Windows (in Git Bash), or the packages for Debian, Ubuntu and Arch Linux, with [Tauri's build tool](https://tauri.app) and Python:
 
 ```
 cargo install tauri-cli --version 2.13.1 --locked
 cd app
-python ../scripts/licenses.py x86_64-pc-windows-msvc > target/THIRD-PARTY-LICENSES.txt
+python ../scripts/licenses.py x86_64-pc-windows-msvc > target/THIRD-PARTY-LICENSES.txt    # or x86_64-unknown-linux-gnu
 cargo tauri build --config installer.json -- --locked
 ```
 
-It is not signed, so Windows warns about it. If WebView2 is missing, which is rare, the installer downloads it from Microsoft.
+The installer is not signed, so Windows warns about it. If WebView2 is missing, which is rare, the installer downloads it from Microsoft.
 
 On Windows, the window is drawn by Microsoft's WebView2, which sends Microsoft diagnostic data about itself. [Apps can't switch that off](https://learn.microsoft.com/microsoft-edge/webview2/concepts/data-privacy). If you don't want it, use the command line.
 
