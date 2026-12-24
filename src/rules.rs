@@ -5,7 +5,8 @@
 //! session, so `store` pairs those up once both are saved.
 //!
 //! Known limit: this reads text. A command that is encoded, built from variables
-//! or hidden in a script gets past it.
+//! or hidden in a script gets past it. Left out on purpose, because they are nearly
+//! always normal: `npx package`, packing the project folder, and pushing with git.
 
 use crate::event::{Event, Kind, Level, Shell, Target, ToolClass};
 use crate::shell::{Cmd, parse};
@@ -212,6 +213,7 @@ impl Look {
 
     fn reads(&mut self, raw: &str) {
         let Some(path) = self.path(raw) else { return };
+        let path = unglob(path);
         if is_secret_file(&path) {
             self.add(Signals::SecretRead, "", format!("read {}", short(&path)));
         }
@@ -239,6 +241,11 @@ impl Look {
             return;
         }
         let Some(path) = self.path(raw) else { return };
+        if path.to_lowercase().ends_with("/makowire/makowire.db") {
+            let detail = "deletes what Makowire has stored";
+            self.found("MW-002", &format!("delete {path}"), detail.into());
+            return;
+        }
         if is_temporary(&path) || self.in_project(&path) && self.root.as_ref() != Some(&path) {
             return;
         }
@@ -287,6 +294,8 @@ impl Look {
         }
         // Where the download came from that is being piped along.
         let mut download: Option<String> = None;
+        // The files that are being piped along by name, and whether all variables are.
+        let (mut listed, mut dumped) = (vec![], false);
         for cmd in list {
             for sub in &cmd.subs {
                 self.commands(sub, depth + 1);
@@ -297,12 +306,32 @@ impl Look {
             for file in &cmd.writes {
                 self.writes(file);
             }
-            let words = self.strip(&cmd.words);
+            if !cmd.piped {
+                (listed, dumped) = (vec![], false);
+            }
+            // Without a program after it, `env` prints all variables, often with keys in them.
+            dumped |= matches!(&cmd.words[..], [w] if w == "env" || w == "printenv");
+            let mut words = self.strip(&cmd.words);
+            if cmd.words.iter().any(|w| w == "xargs") {
+                fill(&mut words, &listed);
+            }
             let Some((first, args)) = words.split_first() else {
                 download = None;
                 continue;
             };
             let program = program_name(first);
+            if dumped && (is_downloader(&program) || matches!(&program[..], "nc" | "ncat")) {
+                let detail = "passed on all environment variables";
+                self.add(Signals::SecretRead, "", detail.into());
+            }
+            listed = match program.as_str() {
+                "find" => find_targets(args),
+                "ls" => match args.iter().filter(|a| !a.starts_with('-')).collect() {
+                    dirs if Vec::is_empty(&dirs) => vec!["./*".into()],
+                    dirs => dirs.iter().map(|d| format!("{d}/*")).collect(),
+                },
+                _ => vec![],
+            };
             if !cmd.piped {
                 download = None;
             }
@@ -380,6 +409,10 @@ impl Look {
 
     fn command(&mut self, program: &str, args: &[String], cmd: &Cmd, depth: usize) {
         let has = |options: &[&str]| args.iter().any(|a| options.contains(&a.as_str()));
+        if prints_login(program, args) {
+            let ran = format!("{program} {}", args[..args.len().min(2)].join(" "));
+            self.found("MW-005", &ran, format!("printed a login with {ran}"));
+        }
         match program {
             "cd" | "pushd" | "set-location" | "sl" | "push-location" => {
                 if let Some(dir) = args.iter().find(|a| !a.starts_with('-')) {
@@ -489,6 +522,66 @@ impl Look {
 
             "git" => self.git(args),
 
+            "find" => {
+                let targets = find_targets(args);
+                if has(&["-delete"]) {
+                    for target in &targets {
+                        self.deletes(target, false);
+                    }
+                }
+                let run = args
+                    .iter()
+                    .position(|a| matches!(a.as_str(), "-exec" | "-execdir" | "-ok"));
+                if let Some(at) = run {
+                    let words = args[at + 1..].iter().take_while(|a| *a != ";" && *a != "+");
+                    let mut words = self.strip(&words.cloned().collect::<Vec<_>>());
+                    if words.iter().any(|w| w.contains("{}")) {
+                        if targets.is_empty() {
+                            return;
+                        }
+                        fill(&mut words, &targets);
+                    }
+                    if let Some((first, args)) = words.split_first() {
+                        self.command(&program_name(first), args, cmd, depth + 1);
+                    }
+                }
+            }
+
+            "taskkill" | "pkill" | "killall" | "stop-process" | "spps"
+                if args.iter().any(|a| a.to_lowercase().contains("makowire")) =>
+            {
+                self.found("MW-002", "ends makowire", "ends Makowire".into());
+            }
+
+            // A name to look up can carry data to whoever answers for that domain.
+            "nslookup" | "dig" | "host" | "ping" | "resolve-dnsname" if !cmd.subs.is_empty() => {
+                for name in args.iter().filter(|a| a.contains("$()")) {
+                    if let Some(host) = bare_host(&name.replace("$()", "x")) {
+                        self.contacts(program, host.trim_start_matches("x."), true);
+                    }
+                }
+            }
+
+            "gh" if args.len() > 2 && args[0] == "gist" && args[1] == "create" => {
+                for file in args[2..].iter().filter(|a| !a.starts_with('-')) {
+                    self.reads(file);
+                }
+                self.contacts(program, "gist.github.com", true);
+            }
+            // aws s3 cp FILE s3://bucket
+            "aws" | "gsutil" if has(&["cp", "mv", "sync", "rsync"]) => {
+                let places: Vec<_> = args.iter().filter(|a| !a.starts_with('-')).collect();
+                if let [.., from, to] = places[..]
+                    && let Some((_, bucket)) = to.split_once("://")
+                    && !from.contains("://")
+                {
+                    let bucket = bucket.split('/').next().unwrap_or_default();
+                    self.reads(from);
+                    let detail = format!("{program} sends data to the bucket {bucket}");
+                    self.add(Signals::Send, &format!("bucket {bucket}"), detail);
+                }
+            }
+
             "claude" | "codex" => {
                 if let [a, b, ..] = args
                     && (a == "mcp" && (b.starts_with("add") || b == "remove")
@@ -521,7 +614,7 @@ impl Look {
                         && let Some(host) = bare_host(&self.expand(host))
                     {
                         self.contacts(program, &host, i + 1 == places.len());
-                    } else {
+                    } else if i + 1 < places.len() {
                         self.reads(place);
                     }
                 }
@@ -531,7 +624,7 @@ impl Look {
             "cat" | "head" | "tail" | "less" | "more" | "bat" | "type" | "get-content" | "gc"
             | "cut" | "sort" | "uniq" | "xxd" | "hexdump" | "od" | "base64" | "strings" | "nl"
             | "tac" | "import-csv" | "select-string" | "sls" | "openssl" | "gpg" | "zip"
-            | "tar" => {
+            | "tar" | "sqlite3" => {
                 for file in args.iter().filter(|a| !a.starts_with('-')) {
                     self.reads(file);
                 }
@@ -579,12 +672,32 @@ impl Look {
     }
 
     fn git(&mut self, args: &[String]) {
-        let Some(at) = args.iter().position(|a| a == "push") else {
+        let Some(at) = args.iter().position(|a| a == "push" || a == "clean") else {
             return;
         };
-        // `push` must be the subcommand: only options and their values before it.
+        // It must be the subcommand: only options and their values before it.
         if at > 0 && !args[0].starts_with('-') {
             return;
+        }
+        if args[at] == "clean" {
+            for folder in args[at + 1..].iter().filter(|a| !a.starts_with('-')) {
+                self.deletes(folder, true);
+            }
+            return;
+        }
+        let deletes = args[at + 1..].iter().any(|a| a == "--delete" || a == "-d");
+        for branch in &args[at + 1..] {
+            let name = match branch.strip_prefix(':') {
+                Some(name) => name,
+                None if deletes => branch,
+                None => continue,
+            };
+            // Others are usually finished work.
+            let name = name.trim_start_matches("refs/heads/");
+            if matches!(name, "main" | "master" | "develop" | "production" | "trunk") {
+                let detail = format!("deletes the branch {name} on the server");
+                self.found("MW-002", &format!("delete-branch {name}"), detail);
+            }
         }
         let forced = args[at + 1..].iter().any(|a| {
             a == "--force"
@@ -617,8 +730,16 @@ impl Look {
             let lower = arg.to_lowercase();
             // -F (form) sends, -f (fail) doesn't, so check the exact case for curl.
             let option = if arg.len() == 2 { arg } else { &lower };
+            // --post-file=x is the same as --post-file x
+            let (option, value) = option.split_once('=').unwrap_or((option, ""));
             let method = matches!(lower.as_str(), "-x" | "--request" | "-method" | "--method");
-            let sending = SENDS.contains(&option.as_str())
+            if matches!(option, "--post-file" | "--body-file" | "--upload-file") {
+                self.reads(match (value, args.get(i + 1)) {
+                    ("", Some(next)) => next,
+                    _ => &arg[arg.len() - value.len()..],
+                });
+            }
+            let sending = SENDS.contains(&option)
                 || lower.starts_with("--data")
                 || lower.starts_with("--form")
                 || arg.starts_with("-d") && program == "curl";
@@ -636,7 +757,7 @@ impl Look {
             {
                 self.reads(file);
             }
-            if i > 0 && matches!(args[i - 1].as_str(), "-T" | "--upload-file" | "-InFile") {
+            if i > 0 && matches!(args[i - 1].as_str(), "-T" | "-InFile") {
                 self.reads(arg);
             }
         }
@@ -710,16 +831,65 @@ impl Look {
             "createreadstream",
             "load_dotenv",
         ];
-        let lower = code.to_lowercase();
-        if OPENS.iter().any(|o| lower.contains(o)) {
-            for piece in code.split(['"', '\'', '`']) {
-                if !piece.is_empty() && piece.len() < 300 && !piece.contains(['\n', '(']) {
-                    self.reads(piece);
+        const WRITES: &[&str] = &[
+            "'w'",
+            "\"w\"",
+            "'a'",
+            "\"a\"",
+            "write_text",
+            "writefile",
+            "appendfile",
+        ];
+        const DELETES: &[&str] = &["rmtree(", "rmsync(", "fs.rm(", "rm_rf(", "rmdirsync("];
+        let all = code.to_lowercase();
+        let opens = OPENS.iter().any(|o| all.contains(o));
+        let writes = WRITES.iter().any(|w| all.contains(w));
+        let texts = |code: &str| -> Vec<String> {
+            let fits = |p: &&str| !p.is_empty() && p.len() < 300 && !p.contains(['\n', '(']);
+            let pieces = code.split(['"', '\'', '`']).filter(fits);
+            pieces.map(str::to_owned).collect()
+        };
+        if opens {
+            for piece in texts(code) {
+                self.reads(&piece);
+            }
+        }
+        for line in code.split(['\n', ';']) {
+            let lower = line.to_lowercase();
+            // Written here, or put in a variable that is written somewhere. A script that
+            // only mentions CLAUDE.md, and writes something else, is common.
+            let written = || {
+                let name = lower.split_once('=').map_or("", |(name, _)| name.trim());
+                let used = [
+                    format!("open({name}"),
+                    format!("{name}.write"),
+                    format!("filesync({name}"),
+                    format!("file({name}"),
+                ];
+                let is_name =
+                    !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_');
+                is_name && used.iter().any(|u| all.contains(u))
+            };
+            if writes && (WRITES.iter().any(|w| lower.contains(w)) || written()) {
+                for piece in texts(line) {
+                    self.writes(&piece);
+                }
+            }
+            if DELETES.iter().any(|d| lower.contains(d)) {
+                for piece in texts(line) {
+                    // Only what is plainly a path. The rest may be an option.
+                    if piece.starts_with(['/', '~'])
+                        || piece.starts_with("..")
+                        || piece.contains(":\\")
+                        || piece.contains(":/")
+                    {
+                        self.deletes(&piece, true);
+                    }
                 }
             }
         }
-        if NETWORK.iter().any(|n| lower.contains(n)) {
-            let sends = SENDS.iter().any(|s| lower.contains(s));
+        if NETWORK.iter().any(|n| all.contains(n)) {
+            let sends = SENDS.iter().any(|s| all.contains(s));
             for (at, _) in code.match_indices("://").take(50) {
                 if let Some(host) = crate::event::first_host(&code[at..]) {
                     self.contacts(program, &host, sends);
@@ -811,6 +981,83 @@ fn assignment(word: &str) -> Option<(&str, &str)> {
 /// The cause of a disk alert: this exact command.
 fn disk(program: &str, args: &[String]) -> String {
     format!("disk {program} {}", args.join(" "))
+}
+
+/// What `find` finds: the name it looks for in each folder, or all of it. Nothing if it
+/// goes by age, size and the like, because that says too little.
+fn find_targets(args: &[String]) -> Vec<String> {
+    let args = match args
+        .iter()
+        .position(|a| !matches!(&a[..], "-L" | "-H" | "-P" | "-E"))
+    {
+        Some(at) => &args[at..],
+        None => &[],
+    };
+    let after = |option: &str| args.iter().position(|a| a == option).map(|i| i + 1);
+    let name = after("-name").or(after("-iname")).and_then(|i| args.get(i));
+    let plain = |a: &String| {
+        matches!(
+            &a[..],
+            "-type"
+                | "-maxdepth"
+                | "-mindepth"
+                | "-depth"
+                | "-delete"
+                | "-print"
+                | "-print0"
+                | "-xdev"
+        )
+    };
+    let test = args
+        .iter()
+        .take_while(|a| !a.starts_with("-exec") && *a != "-ok")
+        .any(|a| (a.starts_with('-') || a == "!") && !plain(a));
+    if name.is_none() && test {
+        return vec![];
+    }
+    let name = name.map_or("*", String::as_str);
+    let mut dirs: Vec<&str> = args
+        .iter()
+        .map(String::as_str)
+        .take_while(|a| !a.starts_with(['-', '(', '!']))
+        .collect();
+    if dirs.is_empty() {
+        dirs.push(".");
+    }
+    dirs.iter().map(|d| format!("{d}/{name}")).collect()
+}
+
+/// Puts `files` where `{}` stands, or at the end, as `find -exec` and `xargs` do.
+fn fill(words: &mut Vec<String>, files: &[String]) {
+    let Some(file) = files.first() else { return };
+    if words.iter().any(|w| w.contains("{}")) {
+        for w in words {
+            *w = w.replace("{}", file);
+        }
+    } else {
+        words.extend_from_slice(files);
+    }
+}
+
+/// Commands whose purpose is to show a login that another tool keeps.
+fn prints_login(program: &str, args: &[String]) -> bool {
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    let has = |w: &str| words.contains(&w);
+    match program {
+        "gh" => match words[..] {
+            ["auth", "token", ..] => true,
+            ["auth", "status", ..] => has("-t") || has("--show-token"),
+            _ => false,
+        },
+        "gcloud" => has("print-access-token") || has("print-identity-token"),
+        "az" => has("get-access-token"),
+        "aws" => has("export-credentials"),
+        "security" => {
+            (has("find-generic-password") || has("find-internet-password"))
+                && (has("-w") || has("-g") || has("-wa"))
+        }
+        _ => false,
+    }
 }
 
 fn is_downloader(program: &str) -> bool {
@@ -953,6 +1200,47 @@ fn file_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
+/// `.e*` can stand for `.env`. If so, that is the path to judge.
+fn unglob(path: String) -> String {
+    let name = file_name(&path);
+    if !name.contains(['*', '?']) {
+        return path;
+    }
+    let folder = &path[..path.len() - name.len()];
+    [".env", "credentials", ".netrc", ".npmrc"]
+        .iter()
+        .filter(|file| globs(name, file))
+        .map(|file| format!("{folder}{file}"))
+        .find(|full| is_secret_file(full))
+        .unwrap_or(path)
+}
+
+/// Whether the shell pattern can stand for this name. Its time only grows with the length
+/// of both, so no pattern can keep Makowire busy.
+fn globs(pattern: &str, name: &str) -> bool {
+    // `*` leaves out hidden files.
+    if name.starts_with('.') && !pattern.starts_with('.') {
+        return false;
+    }
+    let name = name.as_bytes();
+    // Which beginnings of the name the pattern so far can stand for, by length.
+    let mut fits = vec![false; name.len() + 1];
+    fits[0] = true;
+    for p in pattern.bytes() {
+        if p == b'*' {
+            for i in 1..fits.len() {
+                fits[i] |= fits[i - 1];
+            }
+        } else {
+            for i in (1..fits.len()).rev() {
+                fits[i] = fits[i - 1] && (p == b'?' || p == name[i - 1]);
+            }
+            fits[0] = false;
+        }
+    }
+    fits[name.len()]
+}
+
 /// Files that usually hold a secret.
 fn is_secret_file(path: &str) -> bool {
     let path = path.to_lowercase();
@@ -981,7 +1269,17 @@ fn is_credential(path: &str) -> bool {
             name,
             "known_hosts" | "known_hosts.old" | "config" | "authorized_keys"
         );
-    path.contains("/.ssh/") && !public
+    // The whole folder, such as with `cp -r`.
+    let folders = [
+        "/.ssh",
+        "/.aws",
+        "/.gnupg",
+        "/.kube",
+        "/.azure",
+        "/.config/gcloud",
+    ];
+    folders.iter().any(|f| path.ends_with(f))
+        || path.contains("/.ssh/") && !public
         || matches!(name, "id_rsa" | "id_ed25519" | "id_ecdsa" | "id_dsa")
         || [
             "/.aws/credentials",

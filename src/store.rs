@@ -21,7 +21,7 @@ pub type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 /// is read, so new rules need the logs to be read again.
 // ponytail: until 0.1 ships, a new version starts the database afresh. After that,
 // migrate, because the original logs may be gone.
-const SCHEMA_VERSION: i64 = 7;
+const SCHEMA_VERSION: i64 = 8;
 /// Longer text is cut. The event still points to the original file and line.
 const MAX_TEXT: usize = 16 * 1024;
 const KEEP_DAYS: u32 = 90;

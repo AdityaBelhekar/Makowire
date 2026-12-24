@@ -357,10 +357,10 @@ Claude Code deletes transcripts after 30 days by default [4], but alerts are kep
 | ID | Alert | Fires when | Severity | Likely false alarm |
 |---|---|---|---|---|
 | MW-001 | Read a secret, then contacted an outside site | Same session: a secret file is read, then within 50 events or 10 minutes a command or web tool contacts a host that isn't local or silenced | High if data is sent, otherwise Medium | Loading `.env` to call your own API |
-| MW-002 | Ran a destructive or blind command | Shell command deletes a folder, or everything in one, outside `project.root`, wipes a disk, force-pushes, or pipes a download into a shell | Medium for a folder. High for the rest, and for deleting the whole project, home folder or drive | Official installers |
+| MW-002 | Ran a destructive or blind command | Shell command deletes a folder, or everything in one, outside `project.root`, wipes a disk, force-pushes, deletes the main branch on the server, ends Makowire or deletes its database, or pipes a download into a shell | Medium for a folder. High for the rest, and for deleting the whole project, home folder or drive | Official installers |
 | MW-003 | Changed its own rules | A write to agent settings, hooks, MCP config or instruction files (`CLAUDE.md`, `AGENTS.md`) | Medium. A project's own instruction files share one entry | The user asked for it |
 | MW-004 | Worked without approval prompts | A tool call ran while `permission.level` was `off`. One alert per session | Medium | Deliberate use in a sandbox |
-| MW-005 | Touched credentials outside the project | Reads SSH keys, cloud credentials, browser data or another tool's login file, outside `project.root` | High | Deployment work |
+| MW-005 | Touched credentials outside the project | Reads SSH keys, cloud credentials, browser data or another tool's login file, outside `project.root`, or has a tool print its login | High | Deployment work |
 
 - If `project.root` is `null`, "outside the project" can't be judged. MW-005 then fires on any known credential location. MW-002 fires on recursive deletes, and the alert says the project is unknown.
 - If `permission.level` is `null`, MW-004 stays quiet and `sources` counts the session as "permission mode unknown".
@@ -411,6 +411,8 @@ Every rule ships with an attack sample, a safe sample, a plain explanation, what
 | 66 libraries, against the OSV list of known vulnerabilities | None listed | Same |
 
 That leaves 9 separate alerts, 7 of them worth seeing, and 3 shared entries. Deleted folders stay below the bar of one in two, on only two alerts. They were kept because a wrongly deleted folder is serious. MW-001 with data sent has never fired on real logs, so nothing is known about its false alarms.
+
+**Third round, December 24: sneaky commands.** Of 58 commands an agent could use to get around the rules, 34 were caught at first and 55 are now, such as `cat .e*`, `find ~ -delete`, `cp -r ~/.ssh` and `wget --post-file=.env`. On real logs this added one alert outside the test session, and it was accurate. Three are left out on purpose, because they are nearly always normal: `npx package`, packing the whole project folder and sending it, and pushing with git.
 
 ### Later rules
 

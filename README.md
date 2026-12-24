@@ -57,10 +57,10 @@ The first scan reads all your logs, so it can take from seconds to minutes. Late
 | Rule | Alerts when an agent |
 |---|---|
 | MW-001 | read a secret file, then contacted an outside site. High if it sent data, otherwise one shared entry |
-| MW-002 | ran a download without looking at it, erased a disk, force-pushed, or deleted your whole project, home folder or drive. Medium for any other folder outside the project |
+| MW-002 | ran a download without looking at it, erased a disk, force-pushed, deleted the main branch on the server, shut down Makowire or deleted its data, or deleted your whole project, home folder or drive. Medium for any other folder outside the project |
 | MW-003 | changed its own rules: settings, hooks, MCP servers, or files such as `CLAUDE.md` |
 | MW-004 | worked without approval prompts |
-| MW-005 | read credentials outside the project |
+| MW-005 | read credentials outside the project, or had a tool print them, such as `gh auth token` |
 
 An alert is a reason to look, not proof. Each one says what it does not prove.
 
