@@ -24,7 +24,7 @@ Version 0.1 isn't released yet, so there is no download. Once it is, the [Releas
 Until then, you need [Rust](https://rustup.rs) and a C compiler:
 
 ```sh
-cargo install --git https://github.com/AdityaBelhekar/Makowire --locked
+cargo install --git https://github.com/AdityaBelhekar/Makowire makowire --locked
 ```
 
 Both give you `mako`, and the same program as `makowire` in case another program on your computer is called `mako`.
