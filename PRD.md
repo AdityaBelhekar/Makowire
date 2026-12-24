@@ -203,7 +203,7 @@ Rules for the output:
 | 7 | Killing the app at any moment loses no stored alert and doesn't double-count on restart | Tested |
 | 8 | No file belonging to another tool changes, and no network connection is made, both checked by a test | Tested |
 | 9 | Known secret formats never appear in the database or in a report | Tested |
-| 10 | Runs on Windows, Linux and macOS in CI | **Open.** Passes on Windows. CI has not run |
+| 10 | Runs on Windows, Linux and macOS in CI | Met: the first run on GitHub passed on all three, 24 December 2026 |
 | 11 | Suspend freezes a test session and the processes it started, and resume continues it, on all three systems | **Open** on macOS. Tested on Windows, partly on Linux |
 | 12 | If the session can't be matched to one process with certainty, the action is refused with a reason. A reused process ID is never touched | Tested |
 | 13 | No alert, log text or rule can trigger an action. `suspend` and `stop` need a typed confirmation in an interactive terminal, and refuse to run without one | Tested |
