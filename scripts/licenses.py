@@ -70,5 +70,11 @@ if not rust:
     missing.append("the Rust standard library")
 show("Rust standard library", rust)
 
+if target.endswith("musl"):  # This C library is built in too. Ubuntu's musl-tools brings its text.
+    musl = [f for f in [pathlib.Path("/usr/share/doc/musl/copyright")] if f.is_file()]
+    if not musl:
+        missing.append("musl")
+    show("musl", musl)
+
 if missing:
     sys.exit("No licence text found for:\n  " + "\n  ".join(missing))
