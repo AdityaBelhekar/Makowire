@@ -572,13 +572,15 @@ impl Store {
 
     /// The number and kind of each event after number `after`, in the order they happened.
     /// A tool call's kind is what the tool does, such as "shell". The numbers alone are
-    /// small enough to hold 100,000 of them; `event_at` has the rest.
+    /// small enough to hold 100,000 of them; `event_at` has the rest. The local date comes
+    /// with the first event of each day, and is empty for the others.
     pub fn timeline(
         &self,
         session: Option<&str>,
         search: &str,
         after: i64,
-    ) -> Result<Vec<(i64, String)>> {
+        since: Option<&str>,
+    ) -> Result<Vec<(i64, String, String)>> {
         let like = |c: char| {
             if "\\%_".contains(c) {
                 format!("\\{c}")
@@ -589,14 +591,24 @@ impl Store {
         let search: String = search.chars().map(like).collect();
         // ponytail: reads every event's text. Use SQLite's full-text index if it gets slow.
         let mut query = self.db.prepare_cached(
-            "SELECT n, coalesce(json_extract(json, '$.tool.class'), kind) FROM events
-             WHERE n > ?1 AND (?2 IS NULL OR session = ?2) AND (?3 = '' OR
+            "SELECT n, coalesce(json_extract(json, '$.tool.class'), kind),
+                 coalesce(date(time, 'localtime'), '') FROM events
+             WHERE n > ?1 AND (?2 IS NULL OR session = ?2) AND (?4 IS NULL OR time >= ?4) AND
+                 (?3 = '' OR
                  json_extract(json, '$.text') LIKE '%' || ?3 || '%' ESCAPE '\\' OR
                  json_extract(json, '$.target.value') LIKE '%' || ?3 || '%' ESCAPE '\\' OR
                  json_extract(json, '$.tool.name') LIKE '%' || ?3 || '%' ESCAPE '\\')
              ORDER BY time, n",
         )?;
-        let rows = query.query_map((after, session, search), |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let mut last = String::new();
+        let rows = query.query_map((after, session, search, since), |r| {
+            let mut day: String = r.get(2)?;
+            match day == last {
+                true => day.clear(),
+                false => last.clone_from(&day),
+            }
+            Ok((r.get(0)?, r.get(1)?, day))
+        })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 

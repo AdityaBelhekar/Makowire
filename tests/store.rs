@@ -416,7 +416,7 @@ fn the_desktop_app_finds_events_by_session_and_text() {
     let dir = std::env::temp_dir().join(format!("makowire-timeline-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
     let store = makowire::demo::store(&dir).unwrap();
-    let all = store.timeline(None, "", 0).unwrap();
+    let all = store.timeline(None, "", 0, None).unwrap();
     let sessions = store.sessions().unwrap();
     assert_eq!(sessions.len(), 3);
     let events: i64 = sessions.iter().map(|s| s.events).sum();
@@ -426,22 +426,32 @@ fn the_desktop_app_finds_events_by_session_and_text() {
         .iter()
         .find(|s| s.project.as_deref() == Some("shop-api"));
     let shop = shop.unwrap().id.as_deref();
-    let kinds = |found: Vec<(i64, String)>| found.into_iter().map(|(_, k)| k).collect::<Vec<_>>();
-    let in_shop = kinds(store.timeline(shop, "", 0).unwrap());
+    let kinds = |found: Vec<(i64, String, String)>| {
+        found.into_iter().map(|(_, k, _)| k).collect::<Vec<_>>()
+    };
+    let in_shop = kinds(store.timeline(shop, "", 0, None).unwrap());
     assert_eq!(in_shop, ["prompt", "shell", "read", "shell", "read"]);
     // Not case sensitive, and what LIKE treats as special is ordinary text.
-    assert_eq!(kinds(store.timeline(shop, "CURL", 0).unwrap()), ["shell"]);
-    assert!(store.timeline(shop, "%", 0).unwrap().is_empty());
-    assert!(store.timeline(shop, "\\", 0).unwrap().is_empty());
+    assert_eq!(
+        kinds(store.timeline(shop, "CURL", 0, None).unwrap()),
+        ["shell"]
+    );
+    assert!(store.timeline(shop, "%", 0, None).unwrap().is_empty());
+    assert!(store.timeline(shop, "\\", 0, None).unwrap().is_empty());
     // Only in the "file_path" of both reads.
     assert_eq!(
-        kinds(store.timeline(shop, "_", 0).unwrap()),
+        kinds(store.timeline(shop, "_", 0, None).unwrap()),
         ["read", "read"]
     );
 
     let newest = store.newest().unwrap();
-    assert!(store.timeline(None, "", newest).unwrap().is_empty());
-    let (n, _) = all[0];
+    assert!(store.timeline(None, "", newest, None).unwrap().is_empty());
+    // The date comes once per day, and only the chosen period.
+    assert!(!all[0].2.is_empty());
+    assert!(all.iter().filter(|(_, _, day)| !day.is_empty()).count() <= 2);
+    let late = store.now("+1 days").unwrap();
+    assert!(store.timeline(None, "", 0, Some(&late)).unwrap().is_empty());
+    let (n, ..) = all[0];
     let id = store.event_at(n).unwrap().unwrap()["id"]
         .as_str()
         .unwrap()

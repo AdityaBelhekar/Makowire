@@ -7,49 +7,55 @@
 <script src="app.js" defer></script>
 </head>
 <body>
-<nav aria-label="Main">
-  <h1>Makowire</h1>
-  <div id="places"></div>
-  <h2 id="sessions-title">Sessions</h2>
-  <div id="sessions" role="group" aria-labelledby="sessions-title"></div>
-</nav>
+<header id="top">
+  <h1><span class="mark" aria-hidden="true"></span>Makowire</h1>
+  <nav id="places" aria-label="Main"></nav>
+  <p id="live"></p>
+</header>
+<!-- For a quick look. The lists below have the same alerts and events. -->
+<div id="sea" aria-hidden="true">
+  <div id="fins"></div>
+  <canvas id="wire"></canvas>
+  <div id="view" hidden></div>
+</div>
 <main>
   <p id="notice" role="status" hidden></p>
   <div id="suspended" role="status"></div>
   <div id="said" role="status" hidden></div>
   <section id="alerts" aria-label="Alerts">
-    <div class="list">
-      <header>
-        <h2>Alerts</h2>
-        <label>Show <select id="since"><option value="-7 days">the last 7 days</option><option value="-30 days">the last 30 days</option><option value="">everything</option></select></label>
-      </header>
+    <div class="side">
+      <label class="period">Alerts from <select id="since"><option value="-7 days">the last 7 days</option><option value="-30 days">the last 30 days</option><option value="">any time</option></select></label>
       <div id="alert-list"></div>
       <details id="silenced"><summary></summary><ul></ul></details>
     </div>
     <article id="alert" aria-label="The chosen alert"></article>
   </section>
-  <section id="activity" aria-label="Activity" hidden>
-    <header>
-      <h2 id="activity-title"></h2>
-      <p id="activity-about" class="quiet"></p>
-      <input id="search" type="search" placeholder="Search commands, files and text" aria-label="Search" spellcheck="false">
-      <div id="session-buttons" class="buttons"></div>
-      <div id="kinds" role="group" aria-label="Kinds to show"></div>
-    </header>
-    <div id="line">
-      <div id="scroll" role="listbox" tabindex="0" aria-label="Events, oldest first"><div id="space"></div></div>
-      <canvas id="wire" aria-hidden="true"></canvas>
-      <p id="nothing" hidden></p>
+  <section id="activity" aria-label="Sessions" hidden>
+    <div class="side" id="sessions" role="group" aria-label="Sessions"></div>
+    <div id="track">
+      <header>
+        <div>
+          <h2 id="activity-title"></h2>
+          <p id="activity-about" class="quiet"></p>
+        </div>
+        <div id="session-buttons" class="buttons"></div>
+        <div id="kinds" role="group" aria-label="Kinds to show"></div>
+        <input id="search" type="search" placeholder="Search commands, files and text" aria-label="Search" spellcheck="false">
+      </header>
+      <div id="line">
+        <div id="scroll" role="listbox" tabindex="0" aria-label="Events, oldest first"><div id="space"></div></div>
+        <p id="nothing" hidden></p>
+      </div>
+      <article id="event" aria-label="The chosen event" hidden></article>
     </div>
-    <article id="event" aria-label="The chosen event" hidden></article>
   </section>
-  <section id="sources" aria-label="What it sees" hidden></section>
+  <section id="sources" aria-label="What it can see" hidden></section>
 </main>
 <dialog id="report" aria-labelledby="report-title">
   <h2 id="report-title">Report</h2>
   <p>It can hold private work, and secrets that Makowire didn't recognise. Look through it before you share it.</p>
   <pre id="report-text" tabindex="0"></pre>
-  <div class="buttons"><button type="button" id="report-save">Save as a file</button><button type="button" id="report-close">Close</button></div>
+  <div class="buttons"><button type="button" id="report-save" class="primary">Save as a file</button><button type="button" id="report-close">Close</button></div>
 </dialog>
 </body>
 </html>

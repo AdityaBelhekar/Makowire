@@ -169,11 +169,24 @@ fn source_name(id: &str) -> &'static str {
     kind.map_or("Unknown tool", SourceKind::name)
 }
 
-/// The number and kind of every event that fits, without its text.
+/// The number and kind of every event that fits, without its text. `since` as in `overview`.
 #[tauri::command(async)]
-fn timeline(app: State<App>, session: Option<&str>, search: &str, after: i64) -> Answer {
+fn timeline(
+    app: State<App>,
+    session: Option<&str>,
+    search: &str,
+    after: i64,
+    since: Option<&str>,
+) -> Answer {
     answer((|| {
-        Ok(json!(lock(&app.store).timeline(session, search, after)?))
+        let store = lock(&app.store);
+        let from = since.map(|s| store.now(s)).transpose()?;
+        Ok(json!(store.timeline(
+            session,
+            search,
+            after,
+            from.as_deref()
+        )?))
     })())
 }
 
@@ -200,6 +213,22 @@ fn rows(app: State<App>, numbers: Vec<i64>) -> Answer {
     })())
 }
 
+/// The input of a tool call, field by field. Decoding brings hidden characters back, so each
+/// part is made safe after it, not before.
+fn fields(text: &str, most: usize) -> Option<Vec<(String, String)>> {
+    let Ok(Value::Object(map)) = serde_json::from_str(text) else {
+        return None;
+    };
+    let part = |(name, v): (String, Value)| {
+        let v = match v {
+            Value::String(s) => s,
+            v => serde_json::to_string_pretty(&v).unwrap_or_default(),
+        };
+        (one_line(&name, 60), lines(&v, most))
+    };
+    Some(map.into_iter().map(part).collect::<Vec<_>>()).filter(|f| !f.is_empty())
+}
+
 #[tauri::command(async)]
 fn event(app: State<App>, n: i64) -> Answer {
     const MOST: usize = 20_000;
@@ -211,11 +240,13 @@ fn event(app: State<App>, n: i64) -> Answer {
         let (what, _) = describe(&e);
         let field = |v: &Value| v.as_str().map(|s| one_line(s, 400));
         let text = e["text"].as_str();
+        let cut = text.is_some_and(|t| t.chars().nth(MOST).is_some());
         let file = field(&e["source"]["file"]);
         Ok(json!({
             "what": one_line(&what, 60),
             "text": text.map(|t| lines(t, MOST)),
-            "cut": text.is_some_and(|t| t.chars().nth(MOST).is_some()),
+            "fields": text.filter(|_| !cut).and_then(|t| fields(t, MOST)),
+            "cut": cut,
             "facts": [
                 ["Time", store.local(e["time"].as_str().unwrap_or(""))?],
                 ["About", field(&e["target"]["value"])],
@@ -550,6 +581,21 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn decoded_fields_have_no_hidden_characters() {
+        let text = r#"{"command":"a\u202eb\u001b[31m\nc","n\u200b":{"x":"\u202e"},"timeout":5}"#;
+        let found = super::fields(text, 100).unwrap();
+        assert!(found.contains(&("command".into(), "a\u{FFFD}b\u{FFFD}[31m\nc".into())));
+        assert!(found.contains(&("timeout".into(), "5".into())));
+        let all = format!("{found:?}");
+        assert!(
+            !all.contains("u{202e}") && !all.contains("u{200b}"),
+            "{all}"
+        );
+        assert_eq!(super::fields("plain words", 100), None);
+        assert_eq!(super::fields("{}", 100), None);
+    }
+
     /// Log text in these would run as code or become part of the page.
     #[test]
     fn screens_never_treat_text_as_html() {
