@@ -602,6 +602,7 @@ fn main() {
     }
     if let Err(e) = run() {
         let text = format!("Makowire can't start: {}", one_line(&e.to_string(), 300));
+        eprintln!("{text}");
         rfd::MessageDialog::new()
             .set_title("Makowire")
             .set_level(rfd::MessageLevel::Error)

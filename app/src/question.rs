@@ -110,22 +110,27 @@ fn show(handle: &AppHandle, title: &str, text: &str, yes: &str) -> Result<bool> 
     Ok(answer.recv().unwrap_or(false))
 }
 
-// ponytail: here `yes` may be preselected. Look at that before the first release for macOS.
+/// macOS gives the first button to Enter, so that one is Cancel here. Not with Tauri's plugin:
+/// it takes a question that broke off for the second button, which would be `yes`.
 #[cfg(not(any(windows, target_os = "linux")))]
 fn show(handle: &AppHandle, title: &str, text: &str, yes: &str) -> Result<bool> {
-    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+    use rfd::{AsyncMessageDialog, MessageButtons, MessageDialogResult, MessageLevel};
+
     let window = handle
         .get_webview_window("main")
         .ok_or("the window is gone")?;
-    let question = handle
-        .dialog()
-        .message(text)
-        .title(title)
-        .kind(MessageDialogKind::Warning)
-        .buttons(MessageDialogButtons::OkCancelCustom(
-            yes.into(),
-            "Cancel".into(),
-        ))
-        .parent(&window);
-    Ok(question.blocking_show())
+    let (title, text, button) = (title.to_owned(), text.to_owned(), yes.to_owned());
+    let (send, answer) = std::sync::mpsc::channel();
+    // Windows can only be made from the main thread, which must not wait for the answer.
+    handle.run_on_main_thread(move || {
+        let pressed = AsyncMessageDialog::new()
+            .set_level(MessageLevel::Warning)
+            .set_title(title)
+            .set_description(text)
+            .set_buttons(MessageButtons::OkCancelCustom("Cancel".into(), button))
+            .set_parent(&window)
+            .show();
+        std::thread::spawn(move || send.send(tauri::async_runtime::block_on(pressed)));
+    })?;
+    Ok(matches!(answer.recv(), Ok(MessageDialogResult::Custom(pressed)) if pressed == yes))
 }

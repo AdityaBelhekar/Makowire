@@ -152,7 +152,9 @@ Events are deleted after 90 days. Alerts and their evidence stay until you run `
 
 ## Desktop app
 
-The app in the picture is version 0.2, and not finished. It uses the same rules and database as the command line. Along the top runs the wire: every event hangs below it, and alerts stand on it as fins. You can search every session, freeze, resume or end one and note why, and save a report. New alerts also appear as a notification while the window is open or minimised.
+The app in the picture is version 0.2, and not finished. Test versions are on the [releases page](https://github.com/AdityaBelhekar/Makowire/releases), marked as pre-release. It uses the same rules and database as the command line. Along the top runs the wire: every event hangs below it, and alerts stand on it as fins. You can search every session, freeze, resume or end one and note why, and save a report. New alerts also appear as a notification while the window is open or minimised.
+
+Or build it yourself:
 
 ```sh
 git clone https://github.com/AdityaBelhekar/Makowire
@@ -169,16 +171,16 @@ It was tried on Windows 11 and on Arch Linux (in WSL). On macOS it builds and pa
 - On Windows, the window is drawn by Microsoft's WebView2, which sends Microsoft diagnostic data about itself. [Apps can't switch that off](https://learn.microsoft.com/microsoft-edge/webview2/concepts/data-privacy). If you don't want it, use the command line.
 - Notifications name the project, but not the command or file. On Windows, the app stores its name for them in the registry, in `HKEY_CURRENT_USER\Software\Classes\AppUserModelId\dev.makowire.desktop`.
 
-To build the installer for Windows (in Git Bash), or the packages for Debian, Ubuntu and Arch Linux, with [Tauri's build tool](https://tauri.app) and Python:
+To build the installer for Windows (in Git Bash), the disk image for macOS, or the packages for Debian, Ubuntu and Arch Linux, with [Tauri's build tool](https://tauri.app) and Python:
 
 ```sh
 cargo install tauri-cli --version 2.13.1 --locked
 cd app
-python ../scripts/licenses.py x86_64-pc-windows-msvc > target/THIRD-PARTY-LICENSES.txt    # or x86_64-unknown-linux-gnu
+python ../scripts/licenses.py x86_64-pc-windows-msvc > target/THIRD-PARTY-LICENSES.txt    # or x86_64-unknown-linux-gnu, aarch64-apple-darwin
 cargo tauri build --config installer.json -- --locked
 ```
 
-The installer is not signed, so Windows warns about it. If WebView2 is missing, which is rare, the installer downloads it from Microsoft.
+It is not signed, so Windows and macOS warn about it. If WebView2 is missing, which is rare, the installer downloads it from Microsoft.
 
 </details>
 

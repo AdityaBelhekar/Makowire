@@ -2,6 +2,35 @@
 
 The part about a version becomes the text of its release on GitHub.
 
+## 0.2.0-beta.1
+
+A test version of the desktop app. Please try it and say what breaks. The finished version for the command line is still [0.1.0](https://github.com/AdityaBelhekar/Makowire/releases/tag/v0.1.0), and `mako` is in this version too, with the same rules.
+
+**The app**
+
+- Shows every alert with what happened before and after it, and every session from start to finish, with search and filters.
+- Freezes, resumes or ends a running Claude Code session. A window asks you before it freezes or ends one, and Enter alone never says yes.
+- Saves a report, marks what is normal in a project, and notifies you about new alerts while it's open.
+- Uses the same database as `mako`.
+
+**Install the app**
+
+| Computer | File |
+|---|---|
+| Windows 10 or 11 | `x64-setup.exe` |
+| Any Mac, with an M or Intel chip | `universal.dmg`. Drag Makowire into Applications |
+| Ubuntu 22.04, Debian 12, or newer | `amd64.deb` |
+| Arch Linux | `arch-linux.tar.gz`. Unpack it, and run `makepkg -si` in that folder |
+
+The other files are the command line, as in 0.1.0.
+
+The app is not signed by Microsoft or Apple, so Windows and macOS warn you. On Windows, choose **More info**, then **Run anyway**. On a Mac, try to open it once, then go to **System Settings**, **Privacy & Security**, and choose **Open Anyway**. Do that only for a file you got from this page.
+
+**Not tried yet**
+
+- Nobody has used the app on their own Mac, or on an Ubuntu desktop. GitHub's computers only installed it and checked that it stays open.
+- On Windows, the part that draws the window sends Microsoft diagnostic data about itself, and apps can't switch that off. `mako` doesn't use it.
+
 ## 0.1.0
 
 The first release: `mako`, a command-line app that shows what Claude Code and Codex did on your computer, and points out what looks wrong. It runs only on your computer and makes no network connections.

@@ -78,7 +78,7 @@ pub fn show(title: &str, text: &str, clicked: impl Fn() + Send + 'static) -> Res
         .map_err(|e| e.to_string())
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 const ID: &str = "dev.makowire.desktop";
 
 /// Without a name in the registry, Windows drops the notifications and reports no error.
@@ -118,6 +118,9 @@ pub fn show(title: &str, text: &str, clicked: impl Fn() + Send + 'static) -> Res
             .replace('<', "&lt;")
             .replace('>', "&gt;"),
     };
+    // Otherwise macOS asks the person where an app called "use_default" is.
+    #[cfg(target_os = "macos")]
+    let _ = notify_rust::set_application(ID); // Fails when it was set already.
     let mut notification = Notification::new();
     notification.appname("Makowire").summary(title).body(&text);
     // Linux only reports a click if there is an action with this name.

@@ -21,6 +21,9 @@ FILE = {
     "webview2-com": "webview2-licenses.txt",
     "webview2-com-macros": "webview2-licenses.txt",
     "webview2-com-sys": "webview2-licenses.txt",
+    "mac-notification-sys": "macos-licenses.txt",
+    "block2": "macos-licenses.txt",
+    "dispatch2": "macos-licenses.txt",
 }
 
 target = sys.argv[1]
@@ -58,6 +61,8 @@ for package in sorted(metadata["packages"], key=lambda p: p["name"]):
     files = licence_files(pathlib.Path(package["manifest_path"]).parent)
     if not files and name in SAME:
         files = licence_files(folders[SAME[name]])
+    if not files and name.startswith("objc2"):
+        files = [HERE / "macos-licenses.txt"]
     if not files and name in FILE:
         files = [HERE / FILE[name]]
     if not files:

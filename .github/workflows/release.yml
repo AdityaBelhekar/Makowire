@@ -25,13 +25,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: The tag must match the version in Cargo.toml
-        run: grep -Fx "version = \"${TAG#v}\"" Cargo.toml
+      - name: The tag must match both versions
+        run: |
+          grep -Fx "version = \"${TAG#v}\"" Cargo.toml
+          grep -Fx "version = \"${TAG#v}\"" app/Cargo.toml
       - name: Take the notes from CHANGELOG.md
         run: |
           awk -v v="${TAG#v}" '/^## /{on = $2 == v; next} on' CHANGELOG.md > notes.md
           grep -q . notes.md
-      - run: gh release create "$TAG" --draft --verify-tag --title "Makowire ${TAG#v}" --notes-file notes.md
+      # A version such as 0.2.0-beta.1 is a pre-release. "Latest" stays the last finished one.
+      - run: |
+          if [[ "$TAG" == *-* ]]; then kind=--prerelease; fi
+          gh release create "$TAG" --draft $kind --verify-tag --title "Makowire ${TAG#v}" --notes-file notes.md
         env:
           GH_TOKEN: ${{ github.token }}
 
@@ -77,5 +82,80 @@ jobs:
           "$FOLDER/mako" --version | grep -F "${TAG#v}"
           "$FOLDER/mako" demo | grep -F MW-001
       - run: gh release upload "$TAG" "$FOLDER".*
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  app:
+    needs: draft
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, rust: x86_64-pc-windows-msvc }
+          # The packages need at least the glibc of the system they were built on.
+          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, rust: x86_64-unknown-linux-gnu }
+          # One app for both kinds of Mac.
+          - { os: macos-latest, target: universal-apple-darwin, rust: "aarch64-apple-darwin x86_64-apple-darwin" }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: app
+    env:
+      TARGET: ${{ matrix.target }}
+      RUST: ${{ matrix.rust }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev xvfb dbus
+      - run: rustup toolchain install stable --profile minimal --target $RUST
+      - run: cargo install tauri-cli --version 2.13.1 --locked
+      - name: Pack
+        run: |
+          mkdir -p target out
+          # Both kinds of Mac use the same libraries, so the list of the first is enough.
+          python3 ../scripts/licenses.py ${RUST%% *} > target/THIRD-PARTY-LICENSES.txt
+          cargo tauri build --target "$TARGET" --config installer.json -- --locked
+          cd "target/$TARGET/release/bundle"
+          case "$RUNNER_OS" in
+            Windows) cp nsis/*-setup.exe ../../../../out ;;
+            macOS) cp dmg/*.dmg ../../../../out ;;
+            Linux)
+              cp deb/*.deb ../../../../out
+              cd pacman
+              tar -czf "../../../../../out/makowire-app-$TAG-arch-linux.tar.gz" PKGBUILD ./*.tar.gz ;;
+          esac
+      - name: Install it, and see if it starts and stays open
+        run: |
+          stays_open() {
+            "$@" --demo 2> log.txt &
+            sleep 20
+            kill $!
+            cat log.txt
+            if grep "can't start" log.txt; then exit 1; fi
+          }
+          case "$RUNNER_OS" in
+            Windows)
+              folder="/c/Program Files/Makowire"
+              MSYS_NO_PATHCONV=1 out/*-setup.exe /S
+              ls "$folder"
+              stays_open "$folder/makowire-app.exe"
+              MSYS_NO_PATHCONV=1 "$folder/uninstall.exe" /S
+              sleep 15
+              [ ! -e "$folder" ] ;;
+            Linux)
+              sudo apt-get install -y ./out/*.deb
+              stays_open xvfb-run -a dbus-run-session makowire-app ;;
+            macOS)
+              hdiutil attach -nobrowse -mountpoint /tmp/makowire out/*.dmg
+              cp -R /tmp/makowire/Makowire.app /Applications
+              codesign --verify --deep --strict /Applications/Makowire.app
+              lipo -info /Applications/Makowire.app/Contents/MacOS/makowire-app
+              stays_open /Applications/Makowire.app/Contents/MacOS/makowire-app ;;
+          esac
+      - run: gh release upload "$TAG" out/*
         env:
           GH_TOKEN: ${{ github.token }}
