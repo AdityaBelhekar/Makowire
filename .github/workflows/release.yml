@@ -97,10 +97,11 @@ jobs:
           # The packages need at least the glibc of the system they were built on.
           - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, rust: x86_64-unknown-linux-gnu }
           # One app for both kinds of Mac.
-          - { os: macos-latest, target: universal-apple-darwin, rust: "aarch64-apple-darwin x86_64-apple-darwin" }
+          - { os: macos-latest, target: universal-apple-darwin, rust: "aarch64-apple-darwin,x86_64-apple-darwin" }
     runs-on: ${{ matrix.os }}
     defaults:
       run:
+        shell: bash # Said again, because this replaces the defaults at the top.
         working-directory: app
     env:
       TARGET: ${{ matrix.target }}
@@ -111,13 +112,13 @@ jobs:
           persist-credentials: false
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev xvfb dbus
-      - run: rustup toolchain install stable --profile minimal --target $RUST
+      - run: rustup toolchain install stable --profile minimal --target "$RUST"
       - run: cargo install tauri-cli --version 2.13.1 --locked
       - name: Pack
         run: |
           mkdir -p target out
           # Both kinds of Mac use the same libraries, so the list of the first is enough.
-          python3 ../scripts/licenses.py ${RUST%% *} > target/THIRD-PARTY-LICENSES.txt
+          python3 ../scripts/licenses.py ${RUST%%,*} > target/THIRD-PARTY-LICENSES.txt
           cargo tauri build --target "$TARGET" --config installer.json -- --locked
           cd "target/$TARGET/release/bundle"
           case "$RUNNER_OS" in
