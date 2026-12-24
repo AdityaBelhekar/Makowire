@@ -471,6 +471,9 @@ async function drawSources() {
     el("ul", {}, ...s.gaps.map((g) => el("li", {}, g))),
     el("h3", {}, "What it warns about"),
     el("ul", {}, ...s.rules.map((r) => el("li", {}, r))),
+    el("h3", {}, "When it tells you"),
+    el("p", {}, "New alerts also appear as a notification, as long as this window is open or minimised. It names the project, but not the command or file. Alerts that are usually normal, or that you marked as normal, stay quiet. You can turn notifications off in the settings of your system."),
+    s.silent ? el("p", {}, `The last notification could not be shown: ${s.silent}`) : null,
     el("h3", {}, "Where it keeps its copy"),
     el("p", {}, el("code", {}, s.stored)),
     el("p", { className: "quiet" }, "Known kinds of secrets are removed first. That doesn't catch every secret."),
@@ -489,7 +492,7 @@ function problem(text) {
   notice.textContent = text ? `Makowire has a problem: ${text}` : "";
 }
 
-let version = null, before = "";
+let version = null, before = "", clicked = null;
 async function refresh() {
   const next = await ask("overview", { since: $("since").value || null });
   const text = JSON.stringify(next);
@@ -511,6 +514,7 @@ async function pulse() {
   const was = JSON.stringify([[...running], suspended]);
   running = new Map(p.running.map((r) => [r.id, r]));
   suspended = p.suspended;
+  clicked = p.open ?? clicked;
   if (was !== JSON.stringify([[...running], suspended])) {
     drawSuspended();
     drawSide();
@@ -537,6 +541,14 @@ async function tick() {
       if (first) before = "";
       await refresh();
       if (place === "activity") await more();
+    }
+    if (clicked) {
+      chosenAlert = clicked;
+      clicked = null;
+      $("report").close();
+      show("alerts");
+      drawAlerts();
+      $("alert").scrollTop = 0;
     }
   } catch (e) {
     problem(e);

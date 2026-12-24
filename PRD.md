@@ -556,7 +556,7 @@ Each release has one goal and must be useful alone. The order matters more than 
 | 5 | An installer works on Windows, Linux and macOS |
 | 6 | Makowire itself makes no network connection |
 
-**So far (24 December 2026, Windows only).** The first version of the app is in `app/`. It shows alerts, all activity, each session's timeline with search and filters, and the sources. It can suspend, resume and end a session, mark an alert as normal and undo that, and show and save a report. Left: desktop notifications, giving a reason for an action, and an installer.
+**So far (24 December 2026, Windows only).** The first version of the app is in `app/`. It shows alerts, all activity, each session's timeline with search and filters, and the sources. It can suspend, resume and end a session, mark an alert as normal and undo that, show and save a report, and notify about new alerts. Left: giving a reason for an action, and an installer.
 
 | Test above | Result |
 |---|---|
@@ -568,6 +568,8 @@ Each release has one goal and must be useful alone. The order matters more than 
 | 6 | Makowire makes none, but WebView2 does: see below |
 
 **How it asks.** The question is a window of the system, opened by the Rust part. The page can neither fill it in nor press it, so log text that got control of the page still couldn't act. On Windows, Cancel is preselected: the usual dialog library preselects the action, where one stray Enter is enough. **Check this on Linux and macOS** before a release there. As in section 6.7, a program on the same account can still press buttons.
+
+**Notifications.** One for a new alert, or a new cause of an earlier one, such as another file. None for what was in the logs before the app opened, the same thing once more, silenced alerts and those that share one entry. At most one every 20 seconds, which then stands for all alerts since the last. It holds the rule's title and the project's name only: the system keeps notifications outside Makowire's database and may show them on a locked screen. A click opens the alert. Tested on Windows. On Linux only the code was compiled and its test run, and on macOS nothing. An uninstaller has to remove the registry entry with the app's name; without that entry, Windows drops notifications and reports no error.
 
 **WebView2 contacts Microsoft.** On Windows its main process opened a connection to Microsoft within seconds, also with every address blocked for the pages. Microsoft says it always collects "required" diagnostic data and that apps [don't control this](https://learn.microsoft.com/microsoft-edge/webview2/concepts/data-privacy). The app says so on its own screen. The command line doesn't use WebView2.
 

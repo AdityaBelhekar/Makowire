@@ -6,6 +6,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod notify;
 mod question;
 
 use makowire::act;
@@ -15,14 +16,15 @@ use makowire::report::{Report, describe};
 use makowire::respond;
 use makowire::rules::RULES;
 use makowire::sources::SourceKind;
-use makowire::store::{Result, Store, default_dir};
+use makowire::store::{Alert, Result, Store, default_dir};
 use makowire::text::{lines, one_line, safe_json};
+use notify::News;
 use question::ask;
 use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::atomic::Ordering::Relaxed;
-use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_dialog::DialogExt;
 
@@ -34,16 +36,20 @@ struct Read {
     failed: Vec<(SourceKind, String)>,
     /// Why reading stopped.
     problem: Option<String>,
+    /// Why the last notification failed.
+    silent: Option<String>,
 }
 
 struct App {
     store: Mutex<Store>,
-    read: Arc<Mutex<Read>>,
-    progress: Arc<Progress>,
+    read: Mutex<Read>,
+    progress: Progress,
     /// Held while the person answers a question, so that there is only ever one.
     asking: Mutex<()>,
     /// The one on the screen, so that exactly what the person looked through is saved.
     report: Mutex<Option<Shown>>,
+    /// The alert whose notification was clicked, until the page has taken it.
+    open: Mutex<Option<String>>,
 }
 
 #[derive(Clone)]
@@ -96,6 +102,7 @@ fn pulse(app: State<App>) -> Answer {
             "done": app.progress.done.load(Relaxed),
             "total": app.progress.total.load(Relaxed),
             "problem": read.problem,
+            "open": lock(&app.open).take(),
             "running": running,
             "suspended": suspended,
         }))
@@ -251,7 +258,7 @@ fn sources(app: State<App>) -> Answer {
         let rules: Vec<_> = RULES.iter().map(|r| r.title).collect();
         let stored = one_line(&store.path.display().to_string(), 400);
         Ok(
-            json!({ "sources": all, "gaps": GAPS, "rules": rules, "stored": stored, "windows": cfg!(windows) }),
+            json!({ "sources": all, "gaps": GAPS, "rules": rules, "stored": stored, "silent": read.silent, "windows": cfg!(windows) }),
         )
     })())
 }
@@ -398,15 +405,23 @@ const NO_ADDRESSES: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreen
     --host-resolver-rules=\"MAP * ~NOTFOUND\"";
 
 /// Reads new log lines every second, until the app closes.
-fn keep_reading(dir: &Path, read: &Mutex<Read>, progress: &Progress) -> Result<()> {
+fn keep_reading(handle: &AppHandle, dir: &Path) -> Result<()> {
+    let app = handle.state::<App>();
     let mut store = Store::open(dir)?;
-    let mut seen = Seen::new();
+    let (mut seen, mut news, mut last) = (Seen::new(), News::default(), None);
     for round in 0.. {
-        let (found, failed) = read_new(&mut store, &mut seen, progress);
+        let (found, failed) = read_new(&mut store, &mut seen, &app.progress);
         if round % 3600 == 0 {
             store.expire()?;
         }
-        let mut read = lock(read);
+        // Also what another copy, such as `mako scan`, read first.
+        let newest = Some(store.newest()?);
+        if newest != last {
+            last = newest;
+            news.add(store.alerts(None, None)?);
+        }
+        tell(handle, &news.take(Instant::now()), "");
+        let mut read = lock(&app.read);
         (read.found, read.failed) = (found, failed);
         read.rounds += 1;
         drop(read);
@@ -415,32 +430,38 @@ fn keep_reading(dir: &Path, read: &Mutex<Read>, progress: &Progress) -> Result<(
     Ok(())
 }
 
+/// Shows a notification. A click on it opens the first of these alerts.
+fn tell(handle: &AppHandle, news: &[Alert], before: &str) {
+    let Some((title, text)) = notify::words(news) else {
+        return;
+    };
+    let (window, id) = (handle.clone(), news[0].id.clone());
+    let shown = notify::show(&format!("{before}{title}"), &text, move || {
+        *lock(&window.state::<App>().open) = Some(id.clone());
+        if let Some(w) = window.get_webview_window("main") {
+            let _ = w.unminimize();
+            let _ = w.set_focus();
+        }
+    });
+    lock(&handle.state::<App>().read).silent = shown.err().map(|e| one_line(&e, 200));
+}
+
 fn run() -> Result<()> {
     // `--demo` shows the same made-up sessions as `mako demo`, and reads nothing else.
     let demo = std::env::args().any(|a| a == "--demo");
     let temporary = std::env::temp_dir().join(format!("makowire-app-demo-{}", std::process::id()));
-    let (read, progress) = (
-        Arc::new(Mutex::new(Read::default())),
-        Arc::new(Progress::default()),
-    );
-    let store = if demo {
+    let (dir, read, store) = if demo {
         std::fs::create_dir(&temporary)?;
-        *lock(&read) = Read {
+        let read = Read {
             rounds: 1,
             found: SourceKind::ALL.to_vec(),
             ..Default::default()
         };
-        makowire::demo::store(&temporary)?
+        (None, read, makowire::demo::store(&temporary)?)
     } else {
         let dir = default_dir()?;
         let store = Store::open(&dir)?;
-        let (read, progress) = (read.clone(), progress.clone());
-        std::thread::spawn(move || {
-            if let Err(e) = keep_reading(&dir, &read, &progress) {
-                lock(&read).problem = Some(one_line(&e.to_string(), 300));
-            }
-        });
-        store
+        (Some(dir), Read::default(), store)
     };
     let title = if demo {
         "Makowire (made-up example)"
@@ -450,10 +471,11 @@ fn run() -> Result<()> {
     let result = tauri::Builder::default()
         .manage(App {
             store: Mutex::new(store),
-            read,
-            progress,
+            read: Mutex::new(read),
+            progress: Progress::default(),
             asking: Mutex::new(()),
             report: Mutex::new(None),
+            open: Mutex::new(None),
         })
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
@@ -485,6 +507,18 @@ fn run() -> Result<()> {
                     url.scheme() == "tauri" || url.host_str() == Some("tauri.localhost")
                 })
                 .build()?;
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                let Some(dir) = dir else {
+                    // An example of a notification too.
+                    let all = lock(&handle.state::<App>().store).alerts(None, None);
+                    return tell(&handle, &all.unwrap_or_default(), "Made-up example: ");
+                };
+                if let Err(e) = keep_reading(&handle, &dir) {
+                    let problem = Some(one_line(&e.to_string(), 300));
+                    lock(&handle.state::<App>().read).problem = problem;
+                }
+            });
             Ok(())
         })
         .build(tauri::generate_context!())?
