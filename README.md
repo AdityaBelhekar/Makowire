@@ -22,12 +22,19 @@ You asked your AI to fix a test. It also opened a file with your passwords, and 
 
 ## Try it
 
-There is no download yet, so you need [Rust](https://rustup.rs) and a C compiler. Then:
+**[Download it](https://github.com/AdityaBelhekar/Makowire/releases/latest)** for Windows, macOS or Linux, unpack it, and open a terminal in the new folder:
+
+```sh
+./mako demo    # made-up sessions, nothing of yours
+./mako scan    # your own, from the last 7 days
+```
+
+The files are not signed, so Windows or macOS may warn you. The download page says what to do.
+
+Or build it yourself, with [Rust](https://rustup.rs) and a C compiler. Then `mako` works in every folder:
 
 ```sh
 cargo install --git https://github.com/AdityaBelhekar/Makowire makowire --locked
-mako demo    # made-up sessions, nothing of yours
-mako scan    # your own, from the last 7 days
 ```
 
 An alert looks like this:
@@ -177,7 +184,7 @@ The installer is not signed, so Windows warns about it. If WebView2 is missing, 
 
 ## Where it stands
 
-Version 0.1, the command line, is not released yet. All tests pass on Windows, Linux and macOS, but nobody has used it on a real Mac. The log formats are not documented by their makers and can change at any time. `mako sources` shows how many records it did not understand.
+Version 0.1 is the command line. [CHANGELOG.md](CHANGELOG.md) says what is in it. All tests pass on Windows, Linux and macOS, but nobody has used it on a real Mac. The log formats are not documented by their makers and can change at any time. `mako sources` shows how many records it did not understand.
 
 **Want to help?**
 

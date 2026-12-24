@@ -27,7 +27,11 @@ jobs:
           persist-credentials: false
       - name: The tag must match the version in Cargo.toml
         run: grep -Fx "version = \"${TAG#v}\"" Cargo.toml
-      - run: gh release create "$TAG" --draft --verify-tag --title "Makowire ${TAG#v}" --generate-notes
+      - name: Take the notes from CHANGELOG.md
+        run: |
+          awk -v v="${TAG#v}" '/^## /{on = $2 == v; next} on' CHANGELOG.md > notes.md
+          grep -q . notes.md
+      - run: gh release create "$TAG" --draft --verify-tag --title "Makowire ${TAG#v}" --notes-file notes.md
         env:
           GH_TOKEN: ${{ github.token }}
 
@@ -59,7 +63,7 @@ jobs:
       - name: Pack
         run: |
           mkdir "$FOLDER"
-          cp -r README.md docs LICENSE NOTICE "$FOLDER"
+          cp -r README.md CHANGELOG.md docs LICENSE NOTICE "$FOLDER"
           python3 scripts/licenses.py "$TARGET" > "$FOLDER/THIRD-PARTY-LICENSES.txt"
           if [ "$RUNNER_OS" = Windows ]; then
             cp "target/$TARGET/release/"{mako,makowire}.exe "$FOLDER"
@@ -68,6 +72,10 @@ jobs:
             cp "target/$TARGET/release/"{mako,makowire} "$FOLDER"
             tar -czf "$FOLDER.tar.gz" "$FOLDER"
           fi
+      - name: The packed program must run
+        run: |
+          "$FOLDER/mako" --version | grep -F "${TAG#v}"
+          "$FOLDER/mako" demo | grep -F MW-001
       - run: gh release upload "$TAG" "$FOLDER".*
         env:
           GH_TOKEN: ${{ github.token }}
