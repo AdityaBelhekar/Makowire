@@ -114,7 +114,7 @@ If the database is ever damaged, Makowire tells you and leaves the file alone. R
 
 ## Desktop app (early)
 
-The next version has a window: alerts with what came before and after them, a searchable timeline of every session, and what Makowire can and can't see. Along the top runs the wire: every event hangs below it, and alerts stand on it as shark fins. It uses the same rules and database as the command line. You can suspend, resume or end a session, mark an alert as normal, and save a report. Before it suspends, ends or hides something, it asks in a window of the system itself. New alerts also appear as a notification while the window is open or minimised. It names the project, but not the command or file. On Windows, the app stores its name for that in the registry, in `HKEY_CURRENT_USER\Software\Classes\AppUserModelId\dev.makowire.app`. It is not finished, and only tried on Windows so far.
+The next version has a window: alerts with what came before and after them, a searchable timeline of every session, and what Makowire can and can't see. Along the top runs the wire: every event hangs below it, and alerts stand on it as shark fins. It uses the same rules and database as the command line. You can suspend, resume or end a session and note why, mark an alert as normal, and save a report. Before it suspends, ends or hides something, it asks in a window of the system itself. New alerts also appear as a notification while the window is open or minimised. It names the project, but not the command or file. On Windows, the app stores its name for that in the registry, in `HKEY_CURRENT_USER\Software\Classes\AppUserModelId\dev.makowire.app`. It is not finished, and only tried on Windows so far.
 
 ```
 cd app

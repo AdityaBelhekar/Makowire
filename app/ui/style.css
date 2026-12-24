@@ -167,7 +167,7 @@ pre { margin: 0; white-space: pre-wrap; }
 #session-buttons { grid-area: 1 / 2 / 2 / 4; justify-self: end; }
 #session-buttons:empty { display: none; }
 #search { grid-area: 2 / 3; width: 100%; padding: 5px 10px; }
-#search::placeholder { color: var(--quiet); opacity: 1; }
+#search::placeholder, .why input::placeholder { color: var(--quiet); opacity: 1; }
 #line { flex: 1; min-height: 0; position: relative; border-top: 1px solid var(--line); }
 #scroll { height: 100%; overflow-y: auto; }
 #scroll:focus-visible { outline-offset: -2px; }
@@ -186,6 +186,9 @@ pre { margin: 0; white-space: pre-wrap; }
 
 #suspended > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 10px 24px; background: light-dark(#ffe6b8, #46340f); border-bottom: 1px solid var(--medium); }
 #said { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 24px; background: var(--chosen); white-space: pre-line; }
+#said > span { margin-right: auto; }
+.why { display: flex; flex: 0 1 420px; gap: 8px; }
+.why input { flex: 1; min-width: 0; padding: 5px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--raised); color: var(--ink); }
 #said.problem { background: var(--high); color: var(--raised); }
 #said.problem button { color: var(--ink); }
 #silenced { margin-top: 16px; padding: 12px; border-top: 1px solid var(--line); color: var(--quiet); }

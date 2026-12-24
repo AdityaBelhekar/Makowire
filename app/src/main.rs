@@ -321,6 +321,22 @@ fn contain(handle: AppHandle, app: State<App>, id: &str, end: bool) -> Answer {
     })())
 }
 
+/// Adds why a session was suspended or ended, for the report. Comes after the action, so that
+/// nobody has to type first. It can't change a reason, so it needs no question.
+#[tauri::command(async)]
+fn explain(app: State<App>, id: &str, reason: &str) -> Answer {
+    answer((|| {
+        let reason = one_line(reason, 300);
+        if reason.trim().is_empty() {
+            return Err("Write a reason first.".into());
+        }
+        if !lock(&app.store).explain(id, reason.trim())? {
+            return Err("This already has a reason.".into());
+        }
+        Ok(json!("The reason is saved. Reports show it."))
+    })())
+}
+
 /// Undoes a suspend, so it needs no question.
 #[tauri::command(async)]
 fn resume(app: State<App>, id: &str) -> Answer {
@@ -517,6 +533,7 @@ fn run() -> Result<()> {
             event,
             sources,
             contain,
+            explain,
             resume,
             silence,
             unsilence,

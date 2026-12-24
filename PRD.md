@@ -559,7 +559,7 @@ A mako is dark above and pale below, and so is the window. The line in between i
 | 5 | An installer works on Windows, Linux and macOS |
 | 6 | Makowire itself makes no network connection |
 
-**So far (24 December 2026, Windows only).** The first version of the app is in `app/`. It shows alerts with what came before and after them, each session's timeline with search and filters, and the sources. It can suspend, resume and end a session, mark an alert as normal and undo that, show and save a report, and notify about new alerts. Left: giving a reason for an action, and an installer.
+**So far (24 December 2026, Windows only).** The first version of the app is in `app/`. It shows alerts with what came before and after them, each session's timeline with search and filters, and the sources. It can suspend, resume and end a session, note a reason for that, mark an alert as normal and undo that, show and save a report, and notify about new alerts. The reason comes after the action, so that nobody has to type first in an emergency, and can't be changed later. Left: an installer.
 
 | Test above | Result |
 |---|---|

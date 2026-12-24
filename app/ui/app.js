@@ -301,10 +301,22 @@ function sessionButtons(id) {
   return [];
 }
 
-function say(text, bad = false) {
+function say(text, bad = false, ...more) {
   $("said").hidden = !text;
   $("said").className = bad ? "problem" : "";
-  $("said").replaceChildren(el("span", {}, text ?? ""), el("button", { type: "button", onclick: () => say(null) }, "Close"));
+  $("said").replaceChildren(el("span", {}, text ?? ""), ...more, el("button", { type: "button", onclick: () => say(null) }, "Close"));
+}
+
+/** Asked after the action, so that nobody has to type first. */
+function why(id) {
+  const text = el("input", { type: "text", maxLength: 300, placeholder: "Why? For the report, optional", spellcheck: false });
+  text.setAttribute("aria-label", "Reason, optional");
+  const save = async (e) => {
+    e.preventDefault();
+    if (!text.value.trim()) return text.focus();
+    try { say(await ask("explain", { id, reason: text.value })); } catch (x) { say(String(x), true); }
+  };
+  return el("form", { className: "why", onsubmit: save }, text, el("button", { type: "submit" }, "Save reason"));
 }
 
 let acting = false;
@@ -314,7 +326,7 @@ async function act(command, args) {
   say(null);
   try {
     const text = await ask(command, args);
-    if (text) say(text, text.startsWith("NOT FULLY"));
+    if (text) say(text, text.startsWith("NOT FULLY"), ...(command === "contain" ? [why(args.id)] : []));
   } catch (e) {
     say(String(e), true);
   }

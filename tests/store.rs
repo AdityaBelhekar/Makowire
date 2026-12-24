@@ -361,6 +361,24 @@ fn alerts_survive_restarts_and_deleted_logs() {
 }
 
 #[test]
+fn a_reason_can_be_added_once() {
+    let t = Temp::new("reason");
+    let store = t.store();
+    assert!(!store.explain("s1", "too early").unwrap());
+    for action in ["suspend", "resume"] {
+        store.begin_action(action, "s1", "shop", None, &[]).unwrap();
+    }
+    let secret = format!("password={}", "Ab1".repeat(8));
+    assert!(store.explain("s1", &format!("odd, {secret}")).unwrap());
+    assert!(!store.explain("s1", "another").unwrap(), "it is a record");
+    assert!(!store.explain("s", "only whole IDs").unwrap());
+    let reasons: Vec<_> = store.actions("s1").unwrap();
+    let suspend = reasons[0].reason.as_deref().unwrap();
+    assert!(suspend.starts_with("odd, ") && !suspend.contains("Ab1Ab1"));
+    assert_eq!(reasons[1].reason, None);
+}
+
+#[test]
 fn a_crash_before_the_alerts_does_not_lose_them() {
     let t = Temp::new("crash");
     let log = t.log(&[shell("a", 1, "rm -rf /opt/x", None)]);

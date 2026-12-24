@@ -287,11 +287,7 @@ impl Store {
         reason: Option<&str>,
         processes: &[Proc],
     ) -> Result<i64> {
-        let reason = reason.map(|r| {
-            let mut r = r.to_owned();
-            redact(&mut r);
-            r
-        });
+        let reason = reason.map(clean_reason);
         self.db.execute(
             "INSERT INTO actions (time, action, session, project, reason, processes, result)
              VALUES (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?1, ?2, ?3, ?4, ?5, 'started')",
@@ -304,6 +300,17 @@ impl Store {
             ],
         )?;
         Ok(self.db.last_insert_rowid())
+    }
+
+    /// Adds the reason for the last suspend or stop of this session. One that is there
+    /// already stays: this is a record. False if there was nothing to add it to.
+    pub fn explain(&self, session: &str, reason: &str) -> Result<bool> {
+        let changed = self.db.execute(
+            "UPDATE actions SET reason = ?2 WHERE reason IS NULL AND n =
+                 (SELECT max(n) FROM actions WHERE session = ?1 AND action != 'resume')",
+            [session, &clean_reason(reason)],
+        )?;
+        Ok(changed == 1)
     }
 
     pub fn update_action(&self, n: i64, processes: &[Proc], result: &str) -> Result<()> {
@@ -780,6 +787,14 @@ impl Store {
         )?;
         Ok(h)
     }
+}
+
+/// Without secrets, and no longer than a report shows.
+fn clean_reason(reason: &str) -> String {
+    let mut reason = reason.to_owned();
+    redact(&mut reason);
+    reason.truncate(reason.floor_char_boundary(1000));
+    reason
 }
 
 /// The same cause in the same project always has the same ID.
