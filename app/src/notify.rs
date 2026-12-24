@@ -77,7 +77,7 @@ pub fn show(title: &str, text: &str, clicked: impl Fn() + Send + 'static) -> Res
 }
 
 #[cfg(windows)]
-const ID: &str = "dev.makowire.app";
+const ID: &str = "dev.makowire.desktop";
 
 /// Without a name in the registry, Windows drops the notifications and reports no error.
 #[cfg(windows)]

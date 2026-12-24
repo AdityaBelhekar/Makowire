@@ -593,6 +593,13 @@ fn main() {
         // SAFETY: takes no pointers. It can only fail for flags that don't exist.
         unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) };
     }
+    // WebKitGTK's quicker way to draw leaves the window empty on some graphics cards, and
+    // always in WSL. This window doesn't need it. A value the person set stays.
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+        // SAFETY: nothing else runs yet that could read the environment.
+        unsafe { std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1") };
+    }
     if let Err(e) = run() {
         let text = format!("Makowire can't start: {}", one_line(&e.to_string(), 300));
         rfd::MessageDialog::new()

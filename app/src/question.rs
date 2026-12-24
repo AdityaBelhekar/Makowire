@@ -71,8 +71,47 @@ fn show(handle: &AppHandle, title: &str, text: &str, yes: &str) -> Result<bool> 
     Ok(pressed == YES)
 }
 
-// ponytail: here `yes` may be preselected. Look at that before the first release for these.
-#[cfg(not(windows))]
+/// The dialog library preselects `yes` here, where a stray Enter is enough. So this makes its own.
+#[cfg(target_os = "linux")]
+fn show(handle: &AppHandle, title: &str, text: &str, yes: &str) -> Result<bool> {
+    use gtk::prelude::*;
+    use gtk::{ButtonsType, DialogFlags, MessageDialog, MessageType, ResponseType};
+
+    let window = handle
+        .get_webview_window("main")
+        .ok_or("the window is gone")?;
+    let (title, text, yes) = (title.to_owned(), text.to_owned(), yes.to_owned());
+    let (send, answer) = std::sync::mpsc::channel();
+    // GTK can only be used from the thread of the window.
+    handle.run_on_main_thread(move || {
+        let Ok(parent) = window.gtk_window() else {
+            return;
+        };
+        let question = MessageDialog::new(
+            Some(&parent),
+            DialogFlags::MODAL | DialogFlags::DESTROY_WITH_PARENT,
+            MessageType::Warning,
+            ButtonsType::None,
+            &title,
+        );
+        question.set_title("Makowire");
+        question.set_secondary_text(Some(&text));
+        question.add_button(&yes, ResponseType::Accept);
+        let cancel = question.add_button("Cancel", ResponseType::Cancel);
+        question.set_default_response(ResponseType::Cancel);
+        question.connect_response(move |question, pressed| {
+            let _ = send.send(pressed == ResponseType::Accept);
+            question.close();
+        });
+        question.show_all();
+        cancel.grab_focus();
+    })?;
+    // Without an answer, such as when the window closed, it is a no.
+    Ok(answer.recv().unwrap_or(false))
+}
+
+// ponytail: here `yes` may be preselected. Look at that before the first release for macOS.
+#[cfg(not(any(windows, target_os = "linux")))]
 fn show(handle: &AppHandle, title: &str, text: &str, yes: &str) -> Result<bool> {
     use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
     let window = handle

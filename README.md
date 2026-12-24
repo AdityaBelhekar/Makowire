@@ -114,13 +114,24 @@ If the database is ever damaged, Makowire tells you and leaves the file alone. R
 
 ## Desktop app (early)
 
-The next version has a window: alerts with what came before and after them, a searchable timeline of every session, and what Makowire can and can't see. Along the top runs the wire: every event hangs below it, and alerts stand on it as shark fins. It uses the same rules and database as the command line. You can suspend, resume or end a session and note why, mark an alert as normal, and save a report. Before it suspends, ends or hides something, it asks in a window of the system itself. New alerts also appear as a notification while the window is open or minimised. It names the project, but not the command or file. On Windows, the app stores its name for that in the registry, in `HKEY_CURRENT_USER\Software\Classes\AppUserModelId\dev.makowire.app`. It is not finished, and only tried on Windows so far.
+The next version has a window: alerts with what came before and after them, a searchable timeline of every session, and what Makowire can and can't see. Along the top runs the wire: every event hangs below it, and alerts stand on it as shark fins. It uses the same rules and database as the command line. You can suspend, resume or end a session and note why, mark an alert as normal, and save a report. Before it suspends, ends or hides something, it asks in a window of the system itself. New alerts also appear as a notification while the window is open or minimised. It names the project, but not the command or file. On Windows, the app stores its name for that in the registry, in `HKEY_CURRENT_USER\Software\Classes\AppUserModelId\dev.makowire.desktop`. It is not finished. It was tried on Windows 11 and on Arch Linux (in WSL), and not on macOS yet.
 
 ```
 cd app
 cargo run --release -- --demo    # made-up sessions
 cargo run --release              # your own
 ```
+
+To build the installer for Windows, with [Tauri's build tool](https://tauri.app) and Python, in Git Bash:
+
+```
+cargo install tauri-cli --version 2.13.1 --locked
+cd app
+python ../scripts/licenses.py x86_64-pc-windows-msvc > target/THIRD-PARTY-LICENSES.txt
+cargo tauri build --config installer.json -- --locked
+```
+
+It is not signed, so Windows warns about it. If WebView2 is missing, which is rare, the installer downloads it from Microsoft.
 
 On Windows, the window is drawn by Microsoft's WebView2, which sends Microsoft diagnostic data about itself. [Apps can't switch that off](https://learn.microsoft.com/microsoft-edge/webview2/concepts/data-privacy). If you don't want it, use the command line.
 

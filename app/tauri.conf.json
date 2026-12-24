@@ -1,6 +1,6 @@
 {
   "productName": "Makowire",
-  "identifier": "dev.makowire.app",
+  "identifier": "dev.makowire.desktop",
   "build": { "frontendDist": "./ui" },
   "app": {
     "withGlobalTauri": true,
@@ -9,5 +9,21 @@
       "csp": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src ipc: http://ipc.localhost; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     }
   },
-  "bundle": { "icon": ["icons/icon.png", "icons/icon.ico"] }
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": ["icons/icon.png", "icons/icon.ico"],
+    "category": "DeveloperTool",
+    "publisher": "Makowire",
+    "copyright": "Apache-2.0",
+    "licenseFile": "../LICENSE",
+    "shortDescription": "Shows what AI agents did on this computer",
+    "windows": {
+      "nsis": {
+        "installMode": "perMachine",
+        "installerIcon": "icons/icon.ico",
+        "installerHooks": "windows/hooks.nsh"
+      }
+    }
+  }
 }
