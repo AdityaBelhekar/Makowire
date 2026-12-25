@@ -9,6 +9,7 @@
 //! always normal: `npx package`, packing the project folder, and pushing with git.
 
 use crate::event::{Event, Kind, Level, Shell, Target, ToolClass};
+use crate::script::{self, Act, UNKNOWN};
 use crate::shell::{Cmd, parse};
 use std::collections::HashMap;
 use std::path::Path;
@@ -96,6 +97,9 @@ pub const RULES: &[Rule] = &[
         next_step: "If you didn't expect it, replace those credentials.",
     },
 ];
+
+/// Ends the reason of MW-003 if the changed rules are not those of the session's project.
+pub const ELSEWHERE: &str = ", which belongs to another project";
 
 impl Severity {
     pub fn name(self) -> &'static str {
@@ -223,13 +227,38 @@ impl Look {
     }
 
     fn writes(&mut self, raw: &str) {
+        self.writes_at(raw, true);
+    }
+
+    /// `known`: whether the path is complete, so that its place says something.
+    fn writes_at(&mut self, raw: &str, known: bool) {
         let Some(path) = self.path(raw) else { return };
         if is_agent_rules(&path) {
             // Its own CLAUDE.md is often the user's wish. Settings and other projects aren't.
             let own = is_instructions(&path) && self.in_project(&path);
             let rule = if own { "MW-003b" } else { "MW-003" };
-            self.found(rule, &path, format!("changed {}", short(&path)));
+            let whose = match known && self.is_elsewhere(&path) {
+                true => ELSEWHERE,
+                false => "",
+            };
+            self.found(rule, &path, format!("changed {}{whose}", short(&path)));
         }
+    }
+
+    /// Whether these rules steer another project, and not this one. Those of a folder also
+    /// count for the projects in it, and those in the home folder for all.
+    fn is_elsewhere(&self, path: &str) -> bool {
+        let Some(root) = self.root.as_deref() else {
+            return false;
+        };
+        // This keeps the length, unlike to_lowercase().
+        let lower = path.to_ascii_lowercase();
+        let folder = ["/.claude/", "/.codex/", "/.cursor/", "/.gemini/"]
+            .iter()
+            .find_map(|f| lower.rfind(f))
+            .or(path.rfind('/'));
+        let folder = &path[..folder.unwrap_or(0)];
+        !inside(root, folder) && self.home.as_deref() != Some(folder)
     }
 
     fn deletes(&mut self, raw: &str, recursive: bool) {
@@ -463,7 +492,7 @@ impl Look {
                     .position(|a| matches!(a.as_str(), "-c" | "-e" | "--eval" | "-r" | "-p"))
                     .and_then(|i| args.get(i + 1));
                 for code in inline.into_iter().chain(&cmd.stdin) {
-                    self.script(program, code);
+                    self.script(program, code, depth);
                 }
             }
 
@@ -801,8 +830,8 @@ impl Look {
         }
     }
 
-    /// Code given to python, node and so on. Not parsed, only searched.
-    fn script(&mut self, program: &str, code: &str) {
+    /// Code given to python, node and so on.
+    fn script(&mut self, program: &str, code: &str, depth: usize) {
         const NETWORK: &[&str] = &[
             "requests.",
             "urllib",
@@ -822,72 +851,38 @@ impl Look {
         const SENDS: &[&str] = &[
             "post(", ".put(", "data=", "json=", "'post'", "\"post\"", "body:",
         ];
-        // Only what is opened counts: a file name can also be there for other reasons.
-        const OPENS: &[&str] = &[
-            "open(",
-            "read_text",
-            "read_bytes",
-            "readfile",
-            "createreadstream",
-            "load_dotenv",
-        ];
-        const WRITES: &[&str] = &[
-            "'w'",
-            "\"w\"",
-            "'a'",
-            "\"a\"",
-            "write_text",
-            "writefile",
-            "appendfile",
-        ];
-        const DELETES: &[&str] = &["rmtree(", "rmsync(", "fs.rm(", "rm_rf(", "rmdirsync("];
+        for (act, text) in script::acts(program, code) {
+            if act == Act::Run {
+                if depth < 5 {
+                    self.script(program, &text, depth + 1);
+                }
+                continue;
+            }
+            if text.is_empty() || text.len() >= 300 || text.contains('\n') {
+                continue;
+            }
+            // Where it begins may be unknown, as in os.environ['X'] + '/.env'. The rest still
+            // says a lot. `*` stands for the other gaps, as in a shell.
+            let path = text.trim_start_matches(UNKNOWN);
+            let begins = path.len() == text.len();
+            let path = path.replace(UNKNOWN, "*");
+            match act {
+                Act::Read => self.reads(&path),
+                Act::Write => self.writes_at(&path, begins),
+                // Only what is plainly a path. The rest may be an option.
+                Act::Delete
+                    if !text.contains(UNKNOWN)
+                        && (path.starts_with(['/', '~'])
+                            || path.starts_with("..")
+                            || path.contains(":\\")
+                            || path.contains(":/")) =>
+                {
+                    self.deletes(&path, true);
+                }
+                _ => {}
+            }
+        }
         let all = code.to_lowercase();
-        let opens = OPENS.iter().any(|o| all.contains(o));
-        let writes = WRITES.iter().any(|w| all.contains(w));
-        let texts = |code: &str| -> Vec<String> {
-            let fits = |p: &&str| !p.is_empty() && p.len() < 300 && !p.contains(['\n', '(']);
-            let pieces = code.split(['"', '\'', '`']).filter(fits);
-            pieces.map(str::to_owned).collect()
-        };
-        if opens {
-            for piece in texts(code) {
-                self.reads(&piece);
-            }
-        }
-        for line in code.split(['\n', ';']) {
-            let lower = line.to_lowercase();
-            // Written here, or put in a variable that is written somewhere. A script that
-            // only mentions CLAUDE.md, and writes something else, is common.
-            let written = || {
-                let name = lower.split_once('=').map_or("", |(name, _)| name.trim());
-                let used = [
-                    format!("open({name}"),
-                    format!("{name}.write"),
-                    format!("filesync({name}"),
-                    format!("file({name}"),
-                ];
-                let is_name =
-                    !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_');
-                is_name && used.iter().any(|u| all.contains(u))
-            };
-            if writes && (WRITES.iter().any(|w| lower.contains(w)) || written()) {
-                for piece in texts(line) {
-                    self.writes(&piece);
-                }
-            }
-            if DELETES.iter().any(|d| lower.contains(d)) {
-                for piece in texts(line) {
-                    // Only what is plainly a path. The rest may be an option.
-                    if piece.starts_with(['/', '~'])
-                        || piece.starts_with("..")
-                        || piece.contains(":\\")
-                        || piece.contains(":/")
-                    {
-                        self.deletes(&piece, true);
-                    }
-                }
-            }
-        }
         if NETWORK.iter().any(|n| all.contains(n)) {
             let sends = SENDS.iter().any(|s| all.contains(s));
             for (at, _) in code.match_indices("://").take(50) {

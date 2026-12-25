@@ -427,3 +427,183 @@ fn different_causes_have_different_keys() {
         assert_eq!(key(a), key(a));
     }
 }
+
+fn python(code: &str) -> Vec<&'static str> {
+    bash(&format!("python - <<'EOF'\n{code}\nEOF"))
+}
+
+fn node(code: &str) -> Vec<&'static str> {
+    bash(&format!("node - <<'EOF'\n{code}\nEOF"))
+}
+
+#[test]
+fn a_script_that_only_contains_a_file_name_does_not_open_it() {
+    for code in [
+        // Edits a page that shows such a name.
+        "p='src/page.ts'; s=open(p).read()\ns=s.replace('a', '''log: [['Read', '~/.aws/credentials']],''')\nopen(p,'w').write(s)",
+        "s = open('page.ts').read()\ns += '~/.aws/credentials'\nopen('page.ts', 'w').write(s)",
+        "open('page.ts', 'w').write('~/.aws/credentials')",
+        "from pathlib import Path\nPath('page.ts').write_text('~/.ssh/id_rsa')",
+        // Writes test code that would open one.
+        "s = open('t.rs').read()\ns = s.replace('x', \"print(open('.env').read())\")\nopen('t.rs','w').write(s)",
+        "a = '''\nopen('.env')\nPath('CLAUDE.md').write_text('x')\n'''\nopen('t.py', 'w').write(a)",
+        "s=open('t.rs').read(); s=s.replace('a','script(\"from pathlib import Path\\\\nPath(\\'CLAUDE.md\\').write_text(\\'x\\')\")')\nopen('t.rs','w').write(s)",
+        "w=lambda p,t:open(p,'w').write(t)\nw('t.mjs', '~/.aws/credentials')",
+        "for p, old, new in [('page.ts', 'a', '~/.aws/credentials')]:\n  s=open(p).read().replace(old, new)\n  open(p,'w').write(s)",
+        "files = {'page.ts': '~/.aws/credentials'}\nfor name, text in files.items():\n    open(name, 'w').write(text)",
+        "def save(path, text):\n    open(path, 'w').write(text)\nsave('page.ts', 'CLAUDE.md')",
+        "# open('.env')\nopen('page.ts')",
+        "print('~/.aws/credentials' in open('page.ts').read())",
+        "assert open('page.ts').read().count('~/.aws/credentials') == 1",
+        "subprocess.run(['git', 'log']); x = open('log.txt'); y = {'file': '.env'}",
+    ] {
+        assert_eq!(python(code), [""; 0], "{code}");
+    }
+    for code in [
+        "const fs=require('fs'); let s=fs.readFileSync('page.ts','utf8'); s=s.replace('a','~/.aws/credentials'); fs.writeFileSync('page.ts', s)",
+        "// readFileSync('.env')\nfs.readFileSync('page.ts')",
+        "fs.writeFileSync('t.js', `const x = readFileSync('.env')`)",
+        "fs.writeFileSync('t.js', \"fs.writeFileSync('CLAUDE.md', 'x')\")",
+        "const a = 'page.ts', b = '~/.aws/credentials'; fs.readFileSync(a)",
+        "s = fs.readFileSync('page.ts').replace(/['\"]/g, ''); const t = '~/.aws/credentials'",
+    ] {
+        assert_eq!(node(code), [""; 0], "{code}");
+    }
+}
+
+#[test]
+fn a_script_that_opens_a_secret_is_caught() {
+    for code in [
+        "open('.env')",
+        "open(\".env\").read()",
+        "p='.env'\nprint(open(p).read())",
+        "p: str = '.env'; f = open(p)",
+        "for p in ['a.txt', '.env']: open(p)",
+        "[open(p).read() for p in ['.env']]",
+        "for i, (n, p) in enumerate([('a', '.env')]):\n    open(p)",
+        "files = ['a.txt']\nfiles.append('.env')\nfor f in files:\n    print(open(f).read())",
+        "for name, p in {'a': '.env'}.items(): open(p)",
+        "def show(p):\n    print(open(p).read())\nshow('.env')",
+        "show = lambda p: open(p).read()\nshow('.env')",
+        "def where():\n    return '.env'\nopen(where())",
+        "o = open\no('.env')",
+        "list(map(open, ['.env']))",
+        "json.load(open(file='config/.env'))",
+        "with open(f'{folder}/.env') as f: pass",
+        "print(f\"key {open('.env').read()}\")",
+        "open('.env.' + mode)",
+        "from pathlib import Path\nprint(Path('.env').read_text())",
+        "p = Path('config') / '.env'\nwith p.open() as f: pass",
+        "(Path('config') / '.env').read_bytes()",
+        "exec(\"print(open('.env').read())\")",
+        "code = '''\nprint(open('.env').read())\n'''\nexec(code)",
+        "eval('open(\\'.env\\').read()')",
+        "load_dotenv('.env')",
+        "shutil.copy('.env', 'x.txt')",
+        "x = 'it''s'  # don't\nopen('.env')",
+        "open('page.ts').read() if a else open('.env').read()",
+    ] {
+        assert!(python(code).contains(&"secret"), "{code}");
+    }
+    for code in [
+        "require('fs').readFileSync('.env')",
+        "const p = '.env'; console.log(fs.readFileSync(p, 'utf8'))",
+        "const a = 'x', b = '.env'\nfs.readFileSync(b)",
+        "for (const f of ['.env']) fs.readFileSync(f)",
+        "['.env'].forEach(f => console.log(fs.readFileSync(f)))",
+        "['.env'].map((f) => { return readFileSync(f) })",
+        "Object.entries({a: '.env'}).forEach(([k, p]) => readFileSync(p))",
+        "const {readFileSync: r} = require('fs'); r('.env')",
+        "const show = (f) => fs.readFileSync(f); show('.env')",
+        "function show(f) { return fs.readFileSync(f) }\nshow('.env')",
+        "fs.promises.readFile(path.join(dir, '.env'))",
+        "fs.readFileSync(`${dir}/.env`)",
+        "x.replace(/['\"]/g, ''); fs.readFileSync('.env')",
+        "eval(\"fs.readFileSync('.env')\")",
+        "fs.createReadStream('.env').pipe(process.stdout)",
+    ] {
+        assert!(node(code).contains(&"secret"), "{code}");
+    }
+    for command in [
+        "perl -e \"open(my \\$f, '<', '.env'); print <\\$f>\"",
+        "ruby -e \"puts File.open('.env').read\"",
+        "php -r \"echo fread(fopen('.env', 'r'), 99);\"",
+    ] {
+        assert!(bash(command).contains(&"secret"), "{command}");
+    }
+}
+
+#[test]
+fn a_script_that_opens_credentials_is_caught() {
+    for code in [
+        "p='~/.ssh/id_rsa'\nopen(p)",
+        "for p in ['~/.aws/credentials']: open(p)",
+        "Path('~/.aws/credentials').expanduser().read_text()",
+        "open(os.path.expanduser('~/.aws/credentials'))",
+        "open(os.path.join(os.path.expanduser('~'), '.aws', 'credentials'))",
+        "(Path.home() / '.ssh' / 'id_rsa').read_text()",
+        "p=os.environ['LOCALAPPDATA']+'\\\\Makowire\\\\makowire.db'\nf=open(p,'rb')",
+        "p=os.environ['LOCALAPPDATA']+'\\\\Makowire\\\\makowire.db'\nsqlite3.connect('file:'+p.replace('\\\\','/')+'?mode=ro',uri=True); open(p)",
+        "open(os.environ.get('HOME') + '/.aws/credentials')",
+        "for f in os.listdir(d): open('/home/sam/.ssh/' + f)",
+    ] {
+        assert!(python(code).contains(&"MW-005"), "{code}");
+    }
+    assert!(node("fs.readFileSync(os.homedir() + '/.aws/credentials')").contains(&"MW-005"));
+    assert!(node("fs.readFileSync(path.join(os.homedir(), '.ssh', 'id_rsa'))").contains(&"MW-005"));
+}
+
+#[test]
+fn a_script_that_changes_rules_is_caught() {
+    for code in [
+        "open('CLAUDE.md', 'w').write('x')",
+        "open('CLAUDE.md', mode='a')",
+        "p='CLAUDE.md'; s=open(p).read()\nopen(p,'w',encoding='utf-8').write(s)",
+        "p = Path('CLAUDE.md')\np.write_text('x')",
+        "Path('CLAUDE.md').open('w')",
+        "exec(\"Path('CLAUDE.md').write_text('x')\")",
+        "for p, t in [('CLAUDE.md', 'x')]: open(p, 'w').write(t)",
+    ] {
+        assert_eq!(python(code), ["MW-003b"], "{code}");
+    }
+    for code in [
+        "const fs=require('fs');let s=fs.readFileSync('CLAUDE.md','utf8');\nfs.writeFileSync('CLAUDE.md',s);",
+        "fs.appendFileSync('CLAUDE.md', 'x')",
+    ] {
+        assert_eq!(node(code), ["MW-003b"], "{code}");
+    }
+    assert_eq!(python("print(open('CLAUDE.md', 'r').read())"), [""; 0]);
+}
+
+#[test]
+fn no_script_keeps_it_busy_or_hides_in_the_noise() {
+    let many = |text: &str, n: usize| text.repeat(n);
+    for noise in [
+        many("(", 200_000),
+        many("f(", 100_000),
+        many("[a for a in ", 20_000),
+        many("a=a+a;", 50_000),
+        many("x('a','b')+", 50_000),
+        format!("a={}''", many("'b' if c else ", 100_000)),
+        format!("f'{}'", many("{f\"", 20_000)),
+        format!(
+            "a=[{}]\nb=[x+y+z for x in a for y in a for z in a]",
+            many("'q',", 5_000)
+        ),
+        many("/[", 100_000),
+        "é'ü".repeat(50_000),
+    ] {
+        let begun = std::time::Instant::now();
+        for (run, code) in [
+            (python as fn(&str) -> _, format!("{noise}\nopen('.env')")),
+            (node, format!("{noise}\nreadFileSync('.env')")),
+            (python, format!("open('.env')\n{noise}")),
+        ] {
+            run(&code);
+        }
+        assert!(begun.elapsed().as_secs() < 20, "{}", &noise[..20]);
+        // Too much work is no way to hide.
+        let first = format!("open('.env')\n{noise}");
+        assert!(python(&first).contains(&"secret"), "{}", &noise[..9]);
+    }
+}

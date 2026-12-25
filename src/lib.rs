@@ -8,6 +8,7 @@ pub mod redact;
 pub mod report;
 pub mod respond;
 pub mod rules;
+mod script;
 pub mod shell;
 pub mod sources;
 pub mod store;
