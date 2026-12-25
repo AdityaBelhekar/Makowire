@@ -7,7 +7,7 @@
 //! variables. So it can see too much, but not much too little. Not followed: commands started
 //! from the script (`os.system`), classes, and text that is put together at run time.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
 /// Stands for a part of a path that only the running script knows.
@@ -16,6 +16,11 @@ pub const UNKNOWN: char = '\0';
 /// How much work one script may take. Far more than any real one needs.
 const WORK: usize = 1_000_000;
 const DEEP: usize = 40;
+/// No path is this long.
+const LONG: usize = 2_000;
+/// How many texts are made of others at once. `s = s[:i] + new + s[i:]`, often repeated when
+/// a page is edited, has far more. Then the parts have to do.
+const MANY: usize = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Act {
@@ -290,6 +295,20 @@ fn unknown() -> Values {
     one("\0")
 }
 
+/// Each value once. Long texts and lists are only compared by where they are.
+fn once(mut values: Values) -> Values {
+    let mut seen = HashSet::new();
+    values.retain(|v| {
+        seen.insert(match v {
+            One(text) if text.len() < LONG => Ok(text.clone()),
+            One(text) => Err(text.as_ptr().addr()),
+            List(list) => Err(Rc::as_ptr(list).addr()),
+            Pair(pair) => Err(Rc::as_ptr(pair).addr()),
+        })
+    });
+    values
+}
+
 /// What a loop over it gets, one after the other.
 fn items(values: &Values) -> Vec<Values> {
     let each = |v: &Value| match v {
@@ -501,7 +520,7 @@ impl Script {
         let known = self.vars.get(name)?;
         let all: Values = known.values().flatten().cloned().collect();
         self.work(all.len());
-        Some(all)
+        Some(once(all))
     }
 
     /// `a = ...`, `a, b = ...`, `a: str = ...`, `a += ...`
@@ -711,26 +730,44 @@ impl Script {
 
     // ---- working out values
 
+    /// All texts in it, each once.
     fn texts(&mut self, values: &Values) -> Vec<Rc<str>> {
         let (mut texts, mut left) = (vec![], values.clone());
+        // A list can be in itself, by way of others.
+        let mut seen = HashSet::new();
         while let Some(value) = left.pop()
             && self.work(1)
         {
             match value {
-                One(text) => texts.push(text),
-                List(list) => left.extend(list.iter().flatten().cloned()),
-                Pair(pair) => left.extend(pair.1.iter().cloned()),
+                One(text) => texts.push(One(text)),
+                List(list) if seen.insert(Rc::as_ptr(&list).addr()) => {
+                    left.extend(list.iter().flatten().cloned());
+                }
+                Pair(pair) if seen.insert(Rc::as_ptr(&pair).addr()) => {
+                    left.extend(pair.1.iter().cloned());
+                }
+                _ => {}
             }
         }
-        texts
+        let text = |v| match v {
+            One(text) => Some(text),
+            _ => None,
+        };
+        once(texts).into_iter().filter_map(text).collect()
     }
 
     /// Puts texts together. `between` is "/" for parts of a path, otherwise "".
     fn glue(&mut self, a: Values, b: Values, between: &str) -> Values {
-        if a.iter().chain(&b).any(|v| matches!(v, List(_))) {
-            return a.into_iter().chain(b).collect();
+        let together = |a: Values, b: Values| once(a.into_iter().chain(b).collect());
+        if a.len() * b.len() > MANY || a.iter().chain(&b).any(|v| matches!(v, List(_))) {
+            self.work(a.len() + b.len());
+            return together(a, b);
         }
-        let (a, b) = (self.texts(&a), self.texts(&b));
+        let (parts, a, b) = ((a.clone(), b.clone()), self.texts(&a), self.texts(&b));
+        let longest = |t: &[Rc<str>]| t.iter().map(|t| t.len()).max().unwrap_or(0);
+        if a.len() * b.len() > MANY || longest(&a) + longest(&b) >= LONG {
+            return together(parts.0, parts.1);
+        }
         let mut all = vec![];
         for a in &a {
             for b in &b {
