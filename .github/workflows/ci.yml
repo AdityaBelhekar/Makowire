@@ -20,7 +20,14 @@ jobs:
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo test --locked
+      - run: cargo test --locked 2>&1 | tee test.log
+        shell: bash
+      # Shown on the page of the run. The full log is only for people who are signed in.
+      - if: failure()
+        shell: bash
+        run: |
+          why=$(grep -A 4 panicked test.log | head -n 30 | tr -d '\r')
+          echo "::error title=Why the test failed::${why//$'\n'/%0A}"
   app:
     strategy:
       fail-fast: false
