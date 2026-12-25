@@ -1,7 +1,7 @@
 # Separate from the command line, which should not need the many libraries of a window.
 [package]
 name = "makowire-app"
-version = "0.2.0-beta.3"
+version = "0.2.0-beta.4"
 edition = "2024"
 license = "Apache-2.0"
 description = "Makowire's desktop app"

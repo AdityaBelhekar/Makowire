@@ -2,7 +2,9 @@
 
 The part about a version becomes the text of its release on GitHub.
 
-## Not released yet
+## 0.2.0-beta.4
+
+A test version of the desktop app, with better alerts than [beta 3](https://github.com/AdityaBelhekar/Makowire/releases/tag/v0.2.0-beta.3), where you can read what the app does. Please try it and say what breaks. The finished version for the command line is still [0.1.0](https://github.com/AdityaBelhekar/Makowire/releases/tag/v0.1.0), and `mako` is in this version too.
 
 **Fewer false alarms**
 
@@ -19,7 +21,26 @@ The part about a version becomes the text of its release on GitHub.
 **When you update**
 
 - Alerts that are already saved are judged again, without the logs. This can take a few seconds, once.
-- Update the app and `mako` together. After that, an older version can't open the database, and says so.
+- If you also use `mako`, take the one from this page. After the update, older versions, 0.1.0 included, can't open the database, and say so.
+- On Linux, if you froze a session with 0.1.0, resume it before you update.
+
+**Install the app**
+
+| Computer | File |
+|---|---|
+| Windows 10 or 11 | `x64-setup.exe` |
+| Any Mac, with an M or Intel chip | `universal.dmg`. Drag Makowire into Applications |
+| Ubuntu 22.04, Debian 12, or newer | `amd64.deb` |
+| Arch Linux | `arch-linux.tar.gz`. Unpack it, and run `makepkg -si` in that folder |
+
+The other files are the command line, as in 0.1.0.
+
+The app is not signed by Microsoft or Apple, so Windows and macOS warn you. On Windows, choose **More info**, then **Run anyway**. On a Mac, try to open it once, then go to **System Settings**, **Privacy & Security**, and choose **Open Anyway**. Do that only for a file you got from this page.
+
+**Not tried yet**
+
+- Nobody has used the app on their own Mac, or on an Ubuntu desktop. GitHub's computers only installed it and checked that it stays open.
+- On Windows, the part that draws the window sends Microsoft diagnostic data about itself, and apps can't switch that off. `mako` doesn't use it.
 
 ## 0.2.0-beta.3
 
