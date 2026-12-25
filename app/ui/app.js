@@ -210,7 +210,7 @@ function drawAlert(alerts) {
     many
       ? el("ul", { className: "where" }, ...alerts.map((x) =>
           el("li", { className: "buttons" },
-            button(x.id, false, () => jump(x, x.events[0]), el("b", {}, x.project), el("span", { className: "quiet" }, `${x.source}, ${when(x.last)}`)),
+            button(x.id, false, () => jump(x, x.events.at(-1)), el("b", {}, x.project), el("span", { className: "quiet" }, `${x.source}, ${when(x.last)}`)),
             button(`silence-${x.id}`, false, () => act("silence", { id: x.id }), "Treat as normal"))))
       : drawStory(a),
     el("div", { className: "two" },
@@ -228,14 +228,19 @@ function drawStory(a) {
     story = { of, parts: null };
     tell(a, of).catch(problem);
   }
-  const parts = story.parts ?? a.events.map((e) => ({ n: e.n, evidence: true, time: e.time, what: "", detail: e.detail }));
+  const parts = story.parts ?? steps(a).map((e) => ({ ...e, what: "", detail: "" }));
+  let day = "";
   return el("ol", { className: `story ${a.severity}` }, ...parts.map((p, i) => {
     if (p.skipped) {
       const text = p.end ? `${plural(p.skipped, "event")} ${p.end}` : `${plural(p.skipped, "event")} in between`;
       return el("li", {}, el("div", { className: "row skipped" }, el("i"), el("span", {}, text)));
     }
-    const b = button(`story-${i}`, false, () => jump(a, p), ...cells(p));
-    b.className = `row ${p.evidence ? a.severity : ""}`;
+    const [wire, ...rest] = cells(p);
+    const date = /^\d{4}-/.test(p.time) ? p.time.slice(0, 10) : "", first = date !== day;
+    day = date;
+    if (p.why) rest.splice(-1, 1, el("span", { className: "reason" }, ...p.why.map((w) => el("b", {}, w)), p.detail ? rest.at(-1) : null));
+    const b = button(`story-${i}`, false, () => jump(a, p), wire, el("span", { className: "date" }, first ? dayName(date) : ""), ...rest);
+    b.className = `row ${p.why ? a.severity : ""}`;
     b.style.setProperty("--kind", colorOf(p.kind));
     b.disabled = p.n == null;
     b.title = p.n == null ? "This event is no longer stored" : "Show it in the session";
@@ -243,12 +248,24 @@ function drawStory(a) {
   }));
 }
 
+/** An alert's own events, each with every reason why it is there. */
+function steps(a) {
+  const all = new Map();
+  for (const e of a.events) {
+    const key = e.n ?? `${e.time} ${e.detail}`;
+    if (!all.has(key)) all.set(key, { n: e.n, time: e.time, why: [] });
+    all.get(key).why.push(e.detail);
+  }
+  return [...all.values()];
+}
+
 async function tell(a, of) {
   const NEAR = 2;
   if (a.session == null || a.events.every((e) => e.n == null)) return;
   const list = await ask("timeline", { session: a.session, search: "", after: 0, since: null });
-  const at = new Set(a.events.map((e) => list.findIndex(([n]) => n === e.n)).filter((i) => i >= 0));
-  const near = new Set([...at].flatMap((i) => Array.from({ length: 2 * NEAR + 1 }, (_, k) => i - NEAR + k)));
+  const own = steps(a), at = new Map(own.map((e) => [list.findIndex(([n]) => n === e.n), e.why]));
+  at.delete(-1);
+  const near = new Set([...at.keys()].flatMap((i) => Array.from({ length: 2 * NEAR + 1 }, (_, k) => i - NEAR + k)));
   // The ends count as shown, so a gap of one or two events is filled there too.
   const shows = (i) => i < 0 || i >= list.length || near.has(i);
   const chosen = list.map((_, i) => i).filter((i) =>
@@ -261,12 +278,12 @@ async function tell(a, of) {
     const gap = k ? i - chosen[k - 1] - 1 : 0;
     if (gap) parts.push({ skipped: gap });
     const line = lines.get(list[i][0]);
-    if (line) parts.push({ ...line, kind: list[i][1], evidence: at.has(i) });
+    if (line) parts.push({ ...line, kind: list[i][1], why: at.get(i) });
   });
   const after = list.length - 1 - chosen.at(-1);
   if (after) parts.push({ skipped: after, end: "later" });
   // An event can be gone while the alert still has it.
-  for (const e of a.events) if (e.n == null) parts.push({ ...e, what: "", evidence: true });
+  for (const e of own) if (e.n == null) parts.push({ ...e, what: "", detail: "" });
   story.parts = parts;
   drawAlerts();
 }

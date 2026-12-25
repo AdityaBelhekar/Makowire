@@ -140,12 +140,14 @@ code, pre { font-family: var(--code); font-size: 13px; font-weight: 350; overflo
 pre { margin: 0; white-space: pre-wrap; }
 
 .story { max-width: 920px; }
-.story .row { grid-template-columns: 24px 64px minmax(56px, auto) minmax(0, 1fr); width: 100%; min-height: 34px; padding: 0 12px 0 0; border: 0; border-radius: 6px; background: none; text-align: left; }
+.story .row { grid-template-columns: 24px 66px 64px minmax(56px, auto) minmax(0, 1fr); width: 100%; min-height: 34px; padding: 0 12px 0 0; border: 0; border-radius: 6px; background: none; text-align: left; }
 .story button.row:hover:enabled { background: var(--chosen); --under: var(--chosen); }
 .story button.row:disabled { cursor: default; }
 .story .row b { min-width: 64px; }
 .story .row.high, .story .row.medium { background: color-mix(in srgb, var(--severity) 10%, var(--raised)); }
-.story .row.high code, .story .row.medium code { padding: 6px 0; white-space: pre-wrap; font-weight: 600; }
+.story .reason { display: grid; gap: 3px; padding: 7px 0; white-space: normal; overflow-wrap: anywhere; }
+.story .reason b { color: var(--ink); }
+.story .reason code { white-space: pre-wrap; color: var(--quiet); }
 .story li:has(.row.high, .row.medium) + li .row:is(.high, .medium) { border-top-left-radius: 0; border-top-right-radius: 0; }
 .story li:has(.row.high, .row.medium):has(+ li .row:is(.high, .medium)) .row { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
 .story .skipped { grid-template-columns: 24px 1fr; color: var(--quiet); font-size: 13px; }

@@ -2,6 +2,25 @@
 
 The part about a version becomes the text of its release on GitHub.
 
+## Not released yet
+
+**Fewer false alarms**
+
+- A file now counts only when an inline script (`python -c`, `node -e` and the like) really opens, writes or copies it. Before, a script that edited a web page raised a High alert if the page contained the text `~/.aws/credentials`. This also finds some files that were missed, such as when a script opens them in a function.
+
+**Clearer alerts**
+
+- Each step of an alert keeps its reason, such as "read .aws/credentials", above the command.
+- An alert always has its newest event, not only the first three. The steps show the date when the day changes.
+- If a command reported an error, its step says so. The alert stays, because the command may have done part of its work.
+- "Changed another project's rules" is now told apart from "Changed its own rules".
+- Opening Makowire's own database no longer advises you to replace credentials.
+
+**When you update**
+
+- Alerts that are already saved are judged again, without the logs. This can take a few seconds, once.
+- Update the app and `mako` together. After that, an older version can't open the database, and says so.
+
 ## 0.2.0-beta.3
 
 A test version of the desktop app. Please try it and say what breaks. The finished version for the command line is still [0.1.0](https://github.com/AdityaBelhekar/Makowire/releases/tag/v0.1.0), and `mako` is in this version too, with the same rules.
