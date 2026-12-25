@@ -371,7 +371,7 @@ Claude Code deletes transcripts after 30 days by default [4], but alerts are kep
 - Three kinds are usually normal, so lists give each of them one entry for all sessions: MW-004, a project's own instruction files (MW-003), and contact without sending data (MW-001). One that comes back after being silenced gets its own entry again.
 - One alert per cause and session. Repeats raise a counter instead of adding rows. Two rules group more: MW-001 has one alert for all sites that were only contacted, and MW-002 one for all deleted folders.
 - `mako silence` marks what caused an alert as normal in one project: a site, a file, a deleted folder or an exact command. Anything else still raises an alert, and a new cause brings a silenced alert back and is named. For MW-004 it covers the whole project. `scan` always prints how many alerts were silenced.
-- **Known limit:** these rules match text. A command that is encoded, built from variables or hidden in a script gets past them. The docs must say so.
+- **Known limit:** these rules read the text of commands. One that is encoded, or hidden in a script file, gets past them. Inline scripts (`python -c`, `node -e`) are read as code since 25 December 2026: a file counts if the script opens, writes, copies or deletes it, also through a variable, a list or a function. Not followed: commands that such a script starts itself (`os.system`, `subprocess`). The docs must say so.
 
 ### Rule quality
 
