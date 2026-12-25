@@ -53,13 +53,13 @@ impl News {
 /// show them on a locked screen. So nothing from the log but the project's name.
 pub fn words(news: &[Alert]) -> Option<(String, String)> {
     let first = news.first()?;
-    let rule = first.rule()?;
+    first.rule()?;
     let project = one_line(first.project.as_deref().unwrap_or("Unknown project"), 60);
     let more = match news.len() {
         1 => String::new(),
         n => format!(", and {} more", n - 1),
     };
-    Some((rule.title.to_owned(), format!("In {project}{more}")))
+    Some((first.title().to_owned(), format!("In {project}{more}")))
 }
 
 /// `clicked` is also called for a click in the notification centre, as long as the app runs.

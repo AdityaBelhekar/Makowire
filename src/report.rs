@@ -227,7 +227,7 @@ impl Report {
         }
         for a in &self.alerts {
             let Some(rule) = a.rule() else { continue };
-            writeln!(o, "### {}: {}\n", rule.severity.name(), rule.title)?;
+            writeln!(o, "### {}: {}\n", rule.severity.name(), a.title())?;
             writeln!(o, "- Rule {}, alert {}", rule.id, &a.id[..8])?;
             for cause in &a.new {
                 writeln!(o, "- Not silenced, unlike the rest: {}", code(cause, 300))?;
@@ -239,7 +239,11 @@ impl Report {
                 )?;
             }
             if a.count > 1 {
-                writeln!(o, "- Happened {} times. The first are shown.", a.count)?;
+                writeln!(
+                    o,
+                    "- Happened {} times. The first and the newest are shown.",
+                    a.count
+                )?;
             }
             for e in &a.events {
                 let time = store.local(e.time.as_deref().unwrap_or_default())?;
@@ -259,7 +263,7 @@ impl Report {
                 writeln!(o, "  - Hash of the original line: {}", code(hash, 80))?;
             }
             writeln!(o, "- Not proven: {}", rule.not_proven)?;
-            writeln!(o, "- Next: {}\n", rule.next_step)?;
+            writeln!(o, "- Next: {}\n", a.next_step())?;
         }
 
         writeln!(o, "\n## What happened, in order\n")?;

@@ -238,7 +238,7 @@ fn recent() -> Result<u8> {
         let Some(rule) = a.rule() else { continue };
         let project = one_line(a.project.as_deref().unwrap_or("(unknown)"), 14);
         let mark = mark(rule.severity);
-        writeln!(out, "{mark} {}  {project:15}  {}", &a.id[..8], rule.title)?;
+        writeln!(out, "{mark} {}  {project:15}  {}", &a.id[..8], a.title())?;
     }
     if single.len() > 5 {
         writeln!(out, "     and {} more", single.len() - 5)?;
@@ -580,7 +580,7 @@ fn watch(events: bool) -> Result<u8> {
             match before {
                 Some(before) if before >= a.count => {}
                 Some(_) => {
-                    let title = a.rule().map_or("", |r| r.title);
+                    let title = a.title();
                     let id = &a.id[..8];
                     writeln!(
                         out,
@@ -889,7 +889,7 @@ fn running_ids() -> Vec<String> {
 fn print_alert(out: &mut impl Write, store: &Store, a: &Alert, running: &[String]) -> Result<()> {
     let Some(rule) = a.rule() else { return Ok(()) };
     let mark = mark(rule.severity);
-    writeln!(out, "{mark} {:6}  {}", rule.severity.name(), rule.title)?;
+    writeln!(out, "{mark} {:6}  {}", rule.severity.name(), a.title())?;
     let times = match a.count {
         1 => String::new(),
         n => format!(", {n} times"),
@@ -915,7 +915,7 @@ fn print_alert(out: &mut impl Write, store: &Store, a: &Alert, running: &[String
         )?;
     }
     writeln!(out, "     Not proven: {}", rule.not_proven)?;
-    writeln!(out, "     Next: {}", rule.next_step)?;
+    writeln!(out, "     Next: {}", a.next_step())?;
     let id = &a.id[..8];
     writeln!(
         out,

@@ -17,11 +17,11 @@ use std::time::{Duration, Instant};
 
 pub type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
-/// Raise this when the tables *or the rules* change: signals are made while a log
-/// is read, so new rules need the logs to be read again.
-// ponytail: until 0.1 ships, a new version starts the database afresh. After that,
-// migrate, because the original logs may be gone.
-const SCHEMA_VERSION: i64 = 8;
+/// Raise this when the tables *or the rules* change, and bring the older database up to
+/// date in `Store::open`. Not by reading the logs again: they may be gone.
+const SCHEMA_VERSION: i64 = 9;
+/// That of 0.1. An older one is from before the first release, and starts afresh.
+const FIRST_VERSION: i64 = 8;
 /// Longer text is cut. The event still points to the original file and line.
 const MAX_TEXT: usize = 16 * 1024;
 const KEEP_DAYS: u32 = 90;
@@ -127,7 +127,7 @@ pub struct Alert {
     pub silenced: bool,
     /// The causes that aren't silenced, when others are. They brought the alert back.
     pub new: Vec<String>,
-    /// How often it happened. The events show only the first few.
+    /// How often it happened. The events show only the first few and the newest.
     pub count: i64,
     pub first: Option<String>,
     pub last: Option<String>,
@@ -137,6 +137,31 @@ pub struct Alert {
 impl Alert {
     pub fn rule(&self) -> Option<&'static rules::Rule> {
         rules::rule(&self.rule)
+    }
+
+    /// Its rule's title, or a more exact one.
+    pub fn title(&self) -> &'static str {
+        let elsewhere = |e: &Evidence| e.detail.contains(rules::ELSEWHERE);
+        match self.rule() {
+            Some(r) if r.id == "MW-003" && self.events.iter().any(elsewhere) => {
+                "Changed another project's rules"
+            }
+            Some(r) => r.title,
+            None => "",
+        }
+    }
+
+    /// Its rule's advice, or a more fitting one.
+    pub fn next_step(&self) -> &'static str {
+        let own = |c: &String| c.to_lowercase().ends_with("/makowire/makowire.db");
+        match self.rule() {
+            Some(r) if r.id == "MW-005" && self.causes.iter().all(own) => {
+                "If you didn't expect it, check what the session did with it. This file is \
+                 Makowire's copy of your sessions. Known kinds of secrets are not in it."
+            }
+            Some(r) => r.next_step,
+            None => "",
+        }
     }
 
     /// Shares one entry with others. Not if it came back after being silenced: then it
@@ -156,9 +181,9 @@ impl Alert {
         let mut v = serde_json::to_value(self)?;
         if let Some(rule) = self.rule() {
             v["severity"] = rule.severity.name().to_lowercase().into();
-            v["title"] = rule.title.into();
+            v["title"] = self.title().into();
             v["not_proven"] = rule.not_proven.into();
-            v["next_step"] = rule.next_step.into();
+            v["next_step"] = self.next_step().into();
         }
         Ok(v)
     }
@@ -254,7 +279,11 @@ impl Store {
 
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         match tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? {
-            old @ 0..SCHEMA_VERSION => {
+            FIRST_VERSION..SCHEMA_VERSION => {
+                judge_again(&tx, std::env::home_dir().as_deref())?;
+                tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+            }
+            old @ 0..FIRST_VERSION => {
                 if old > 0 {
                     tx.execute_batch(
                         "DROP TABLE IF EXISTS alert_events; DROP TABLE IF EXISTS alerts;
@@ -827,7 +856,7 @@ fn raise_alerts(tx: &Transaction, session: Option<&str>) -> Result<()> {
     let mut query = tx.prepare_cached(
         "SELECT e.id, e.n, e.time, unixepoch(e.time), json_extract(e.json, '$.project.name'),
                 s.kind, s.key, s.detail,
-                json_extract(e.json, '$.tool.class') = 'read',
+                json_extract(e.json, '$.tool.class'),
                 (SELECT group_concat(DISTINCT r.outcome) FROM events r
                  WHERE r.call_id = e.call_id AND r.kind = 'tool_result'),
                 e.source, coalesce(json_extract(e.json, '$.project.root'), '')
@@ -838,7 +867,7 @@ fn raise_alerts(tx: &Transaction, session: Option<&str>) -> Result<()> {
     let mut secret: Option<Found> = None;
     let mut alerts: BTreeMap<(String, String), Alert> = BTreeMap::new();
     while let Some(row) = rows.next()? {
-        let f = Found {
+        let mut f = Found {
             event: row.get(0)?,
             n: row.get(1)?,
             time: row.get(2)?,
@@ -850,12 +879,17 @@ fn raise_alerts(tx: &Transaction, session: Option<&str>) -> Result<()> {
             key: row.get(6)?,
             detail: row.get(7)?,
         };
-        let file_tool: bool = row.get::<_, Option<bool>>(8)?.unwrap_or(false);
+        let class: Option<String> = row.get(8)?;
         // A call the person refused never ran, and a file that didn't open wasn't read.
         // Only when every recorded result says so: a log could hold a false one.
         match row.get::<_, Option<String>>(9)?.as_deref() {
             Some("denied") => continue,
-            Some("error") if file_tool => continue,
+            Some("error") if class.as_deref() == Some("read") => continue,
+            // It may have done part of its work before that.
+            Some("error") => f.detail.push_str(match class.as_deref() {
+                Some("shell") => ", but the command reported an error",
+                _ => ", but the tool reported an error",
+            }),
             _ => {}
         }
         let (rule, before) = match f.kind.as_str() {
@@ -903,12 +937,15 @@ fn raise_alerts(tx: &Transaction, session: Option<&str>) -> Result<()> {
         alert.count += 1;
         alert.causes.insert(f.key);
         alert.last = f.time.clone().max(alert.last.take());
-        if alert.count == 1 || before.is_none() && alert.events.len() < 3 {
-            let evidence = before
-                .into_iter()
-                .map(|s| (&s.event, &s.time, &s.detail))
-                .chain([(&f.event, &f.time, &f.detail)]);
-            for (event, time, detail) in evidence {
+        // The first few stay, and the last place is always for the newest.
+        alert.events.truncate(if before.is_some() { 2 } else { 3 });
+        let evidence = before
+            .into_iter()
+            .map(|s| (&s.event, &s.time, &s.detail))
+            .chain([(&f.event, &f.time, &f.detail)]);
+        for (event, time, detail) in evidence {
+            let known = |e: &Evidence| e.event == *event && e.detail == *detail;
+            if !alert.events.iter().any(known) {
                 alert.events.push(Evidence {
                     event: event.clone(),
                     time: time.clone(),
@@ -944,6 +981,33 @@ fn raise_alerts(tx: &Transaction, session: Option<&str>) -> Result<()> {
                 params![a.id, e.event, e.detail],
             )?;
         }
+    }
+    Ok(())
+}
+
+/// Applies the rules of this version to the events that are saved already. An event whose
+/// text was cut keeps its old signals, because they could come from the part that is gone.
+fn judge_again(tx: &Transaction, home: Option<&Path>) -> Result<()> {
+    let mut query = tx.prepare(
+        "SELECT id, json FROM events WHERE kind = 'tool_call'
+             AND json_extract(json, '$.missing') NOT LIKE '%rest_of_text%'",
+    )?;
+    let mut remove = tx.prepare("DELETE FROM signals WHERE event = ?1")?;
+    let mut insert = Insert::new(tx, home)?;
+    let mut rows = query.query([])?;
+    while let Some(row) = rows.next()? {
+        let id: String = row.get(0)?;
+        let event: Event = serde_json::from_str(&row.get::<_, String>(1)?)?;
+        remove.execute([&id])?;
+        insert.signals(&id, inspect(&event, home))?;
+    }
+    let mut query = tx.prepare(
+        "SELECT session FROM alerts UNION
+         SELECT e.session FROM signals s JOIN events e ON e.id = s.event",
+    )?;
+    let sessions = query.query_map([], |r| r.get::<_, Option<String>>(0))?;
+    for session in sessions.collect::<rusqlite::Result<Vec<_>>>()? {
+        raise_alerts(tx, session.as_deref())?;
     }
     Ok(())
 }
@@ -1062,11 +1126,15 @@ impl<'a> Insert<'a> {
             serde_json::to_string(&e)?,
             e.source.kind,
         ])?;
+        self.signals(&e.id, signals)
+    }
+
+    fn signals(&mut self, event: &str, signals: Vec<rules::Signal>) -> Result<()> {
         for mut s in signals {
             redact(&mut s.key);
             redact(&mut s.detail);
             self.signal
-                .execute(params![e.id, s.kind.name(), s.key, s.detail])?;
+                .execute(params![event, s.kind.name(), s.key, s.detail])?;
         }
         Ok(())
     }

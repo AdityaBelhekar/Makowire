@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::{Component, Path, PathBuf, Prefix};
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Event {
     pub v: u32,
     /// Built from the source's own record ID, so reading twice never duplicates.
@@ -25,27 +25,29 @@ pub struct Event {
     pub text: Option<String>,
     pub outcome: Option<Outcome>,
     /// What the source didn't provide. Empty is not the same as hidden.
+    #[serde(skip_deserializing)]
     pub missing: Vec<&'static str>,
     /// How many secrets were removed.
     pub redacted: u32,
     pub raw_hash: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Source {
+    #[serde(skip_deserializing)]
     pub kind: &'static str,
     pub version: Option<String>,
     pub file: String,
     pub line: u64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Trust {
     LocalLog,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
     Prompt,
@@ -58,7 +60,7 @@ pub enum Kind {
     Error,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Outcome {
     Ok,
@@ -89,7 +91,7 @@ pub enum Level {
     Off,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tool {
     /// Not recorded on results. Match them to their call by `call_id`.
     pub name: Option<String>,
@@ -107,7 +109,7 @@ pub enum Shell {
     PowerShell,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ToolClass {
     Shell,
@@ -119,7 +121,7 @@ pub enum ToolClass {
     Other,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "value", rename_all = "snake_case")]
 pub enum Target {
     File(String),

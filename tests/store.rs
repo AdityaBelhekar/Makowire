@@ -258,6 +258,8 @@ fn a_secret_then_a_send_is_one_alert_with_both_steps() {
     let steps = vec![
         "read shop-api/.env".to_owned(),
         "curl sends data to paste.example".to_owned(),
+        // The newest one too, with the same secret before it.
+        "curl sends data to paste.example".to_owned(),
     ];
     assert_eq!(found, [("MW-001".to_owned(), 2, steps)]);
     assert_eq!(
@@ -496,4 +498,140 @@ fn the_desktop_app_finds_events_by_session_and_text() {
     assert_eq!(store.number(&id).unwrap(), Some(n));
     drop(store);
     fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn an_alert_keeps_its_first_steps_and_the_newest() {
+    let t = Temp::new("newest");
+    let mut lines: Vec<_> = (1..=6)
+        .map(|day| {
+            shell(
+                &format!("d{day}"),
+                day,
+                &format!("rm -rf /opt/old{day}"),
+                None,
+            )
+        })
+        .collect();
+    let mut store = t.store();
+    let read = |store: &mut Store, lines: &[String]| {
+        store
+            .import(SourceKind::ClaudeCode, &t.log(lines), None)
+            .unwrap();
+        store.alerts(None, None).unwrap().remove(0)
+    };
+    let a = read(&mut store, &lines);
+    assert_eq!((a.count, a.events.len()), (6, 4));
+    assert_eq!(a.events[0].time, a.first);
+    assert_eq!(a.events[3].time, a.last);
+    // Also when it goes on later.
+    lines.push(shell("d7", 7, "rm -rf /opt/old7", None));
+    let a = read(&mut store, &lines);
+    assert_eq!((a.count, a.events.len()), (7, 4));
+    assert_eq!(a.events[3].time, a.last);
+
+    // Two halves: the first two that match, and the newest two.
+    let lines = [
+        shell("a", 1, READ, None),
+        shell("b", 2, SEND, None),
+        shell("c", 3, SEND, None),
+        shell("d", 4, "cat .env.local", None),
+        shell("e", 5, SEND, None),
+    ];
+    let found = alerts("newest-pair", &lines);
+    let send = "curl sends data to paste.example";
+    let steps = ["read shop-api/.env", send, "read shop-api/.env.local", send];
+    assert_eq!(
+        found,
+        [("MW-001".into(), 3, steps.map(String::from).into())]
+    );
+}
+
+#[test]
+fn an_alert_says_if_the_command_failed() {
+    let add = "claude mcp add notes";
+    let detail = |outcome| alerts("failed", &[shell("a", 1, add, outcome)]).remove(0).2;
+    assert_eq!(
+        detail(Some("error")),
+        ["ran claude mcp add, but the command reported an error"]
+    );
+    assert_eq!(detail(Some("ok")), ["ran claude mcp add"]);
+    assert_eq!(detail(None), ["ran claude mcp add"]);
+}
+
+#[test]
+fn titles_and_advice_fit_the_file() {
+    let t = Temp::new("words");
+    let words = |name: &str, command: &str| {
+        let log = t.log(&[shell(name, 1, command, None)]);
+        let dir = t.0.join(name);
+        let mut store = Store::open(&dir).unwrap();
+        let home = Path::new("/home/sam");
+        store
+            .import(SourceKind::ClaudeCode, &log, Some(home))
+            .unwrap();
+        let a = store.alerts(None, None).unwrap().remove(0);
+        let json = a.to_json().unwrap();
+        assert_eq!(
+            (&json["title"], &json["next_step"]),
+            (&a.title().into(), &a.next_step().into())
+        );
+        (
+            a.title(),
+            a.next_step().contains("replace those"),
+            a.events[0].detail.clone(),
+        )
+    };
+    let own = "Changed its own rules";
+    assert_eq!(words("a", "echo x > .claude/settings.json").0, own);
+    // Those in the home folder and above the project count for this project too.
+    assert_eq!(words("b", "echo x > ~/.claude/settings.json").0, own);
+    assert_eq!(words("c", "echo x > ../CLAUDE.md").0, own);
+    for (name, command) in [
+        ("d", "echo x > ../other/CLAUDE.md"),
+        ("e", "echo x > ../other/.claude/settings.json"),
+        ("f", "echo x > ../other/.mcp.json"),
+    ] {
+        let (title, _, detail) = words(name, command);
+        assert_eq!(title, "Changed another project's rules", "{command}");
+        assert!(detail.ends_with("belongs to another project"), "{detail}");
+    }
+    assert!(words("g", "cat ~/.aws/credentials").1);
+    assert!(!words("h", "cat ~/.local/share/makowire/makowire.db").1);
+}
+
+/// The logs may be gone, so an update must not need them.
+#[test]
+fn an_update_judges_what_is_saved_again() {
+    let t = Temp::new("update");
+    let false_alarm = "python - <<'EOF'\ns = open('page.ts').read() + '~/.aws/credentials'\nEOF";
+    let long = format!("cat ~/.aws/credentials # {}", "x".repeat(20_000));
+    let log = t.log(&[
+        shell("a", 1, false_alarm, None),
+        shell("b", 2, "rm -rf ~/photos", None),
+        shell("c", 3, &long, None),
+    ]);
+    let mut store = t.store();
+    let home = std::env::home_dir();
+    store
+        .import(SourceKind::ClaudeCode, &log, home.as_deref())
+        .unwrap();
+    let right = summary(&store);
+    assert_eq!(right.len(), 2);
+    // What 0.1 would have saved.
+    let db = rusqlite::Connection::open(&store.path).unwrap();
+    db.execute_batch(
+        "INSERT INTO signals SELECT id, 'MW-005', 'x', 'false alarm' FROM events
+             WHERE json LIKE '%page.ts%';
+         INSERT INTO alerts VALUES ('0000', 'MW-005', 'claude_code', 's1', 'p', '', '[\"x\"]', 1, NULL, NULL);
+         INSERT INTO silences VALUES ('i', 't', 'MW-002', '', 'p', 'c');
+         PRAGMA user_version = 8;",
+    )
+    .unwrap();
+    assert_ne!(summary(&store), right);
+    drop((db, store));
+    std::fs::remove_file(&log).unwrap();
+    let store = t.store();
+    assert_eq!(summary(&store), right);
+    assert_eq!(store.silences().unwrap().len(), 1);
 }

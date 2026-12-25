@@ -129,7 +129,7 @@ fn overview(app: State<App>, since: Option<&str>) -> Answer {
             }
             alerts.push(json!({
                 "id": a.id, "rule": a.rule, "severity": rule.severity.name().to_lowercase(),
-                "title": rule.title, "not_proven": rule.not_proven, "next_step": rule.next_step,
+                "title": a.title(), "not_proven": rule.not_proven, "next_step": a.next_step(),
                 "grouped": a.grouped(), "count": a.count, "session": a.session,
                 "source": source_name(&a.source),
                 "project": one_line(a.project.as_deref().unwrap_or("Unknown project"), 60),
