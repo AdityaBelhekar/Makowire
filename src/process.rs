@@ -272,7 +272,7 @@ mod os {
         let stat = words.next()?;
         let name = words.collect::<Vec<_>>().join(" ");
         let name = name.rsplit('/').next().unwrap_or_default().to_owned();
-        let start = now.checked_sub(age)?;
+        let start = now.saturating_sub(age);
         let p = Proc {
             pid,
             parent,

@@ -169,7 +169,7 @@ fn a_reused_id_is_never_touched() {
     let d = Dummy::new("reused");
     // The same ID, but a program that started at another time.
     let mut other = d.root.clone();
-    other.start -= 100;
+    other.start += 100;
     for act in [Act::Freeze, Act::End] {
         assert!(process::act(&other, act).is_err());
     }

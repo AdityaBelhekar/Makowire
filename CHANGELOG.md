@@ -2,7 +2,7 @@
 
 The part about a version becomes the text of its release on GitHub.
 
-## 0.2.0-beta.2
+## 0.2.0-beta.3
 
 A test version of the desktop app. Please try it and say what breaks. The finished version for the command line is still [0.1.0](https://github.com/AdityaBelhekar/Makowire/releases/tag/v0.1.0), and `mako` is in this version too, with the same rules.
 
